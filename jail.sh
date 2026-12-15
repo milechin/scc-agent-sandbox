@@ -48,6 +48,38 @@ SANDBOX_RO_DIRS=(
   /net /ad /usr/local
 )
 
+# apply_sandbox_limits — cap how many processes the jail can create. Call it in the
+# launcher's own shell BEFORE running anything, like build_sandbox_args: RLIMIT_NPROC is
+# inherited through exec, so everything started afterwards, the container included, is
+# bound by it. Sets SANDBOX_NPROC_LIMIT to the limit actually in force.
+#
+# Why a ulimit and not Singularity's own --pids-limit equivalent: cgroup limits need root
+# or systemd delegation. Inside an SGE job, slots and h_vmem already bound CPU and memory;
+# nothing bounds process COUNT, so a runaway fork loop would run until the node's per-user
+# ceiling (513117 measured) and starve everything else this user has on the host.
+#
+# TWO THINGS THAT MAKE A FIXED NUMBER WRONG:
+#   * RLIMIT_NPROC counts every task of the REAL USER on the node, not just the jail's,
+#     and the kernel counts THREADS. 29 processes were 153 tasks in the measured session.
+#     A constant like 4096 would break the launch for a user with a busy node. So the
+#     default is what the user already has, plus SANDBOX_PROC_HEADROOM (default 2048).
+#   * It lowers both the soft and the hard limit, and cannot be raised again. Fine for a
+#     launcher that execs the jail and exits. If it is already lower than the cap, it is
+#     left alone and reported as it is.
+#
+# SANDBOX_MAX_PROCS=<n> sets an absolute cap; SANDBOX_MAX_PROCS=0 turns the limit off.
+apply_sandbox_limits() {
+  SANDBOX_NPROC_LIMIT=""
+  [ "${SANDBOX_MAX_PROCS:-}" = 0 ] && return 0
+  local cap=${SANDBOX_MAX_PROCS:-} used
+  if [ -z "$cap" ]; then
+    used=$(ps -L -u "$(id -u)" -o lwp= 2>/dev/null | wc -l)
+    cap=$(( used + ${SANDBOX_PROC_HEADROOM:-2048} ))
+  fi
+  ulimit -u "$cap" 2>/dev/null
+  SANDBOX_NPROC_LIMIT=$(ulimit -u)
+}
+
 # build_sandbox_args <image> <pkg_root> <pkg> <ver> <work> <out> <emptydir> [blind...]
 #
 # Sets: SANDBOX_ARGS (array)  SANDBOX_BLINDED (0|1)  SANDBOX_ENV (array of VAR=VAL)
@@ -80,7 +112,22 @@ build_sandbox_args() {
   # Verified that a genuine failure still prints under -s: a bad image path gives the
   # same FATAL as without it. SANDBOX_VERBOSE=1 restores everything for diagnosis.
   local quiet=( -s ); [ -n "${SANDBOX_VERBOSE:-}" ] && quiet=()
-  SANDBOX_ARGS=( singularity "${quiet[@]}" exec -e --contain --workdir "$out/workdir" )
+  # --pid --ipc: a PRIVATE PID AND IPC NAMESPACE. --contain alone does not unshare either,
+  # and that was a live blinding bypass, measured on singularity-ce 4.5.0 from inside a
+  # --contain jail (284 host processes visible, systemd as PID 1):
+  #
+  #   /proc/<pid>/root/share/pkg.7/<pkg>/<ver>   listed the REAL, unmasked target for
+  #                                              every same-user process outside the jail
+  #   /proc/<pid>/environ                        readable, ~6 KB each -- the launching
+  #                                              shell's exported variables, tokens included
+  #
+  # A process's /proc/<pid>/root is its own mount namespace, so the masks (which exist only
+  # in the jail's) do not apply to it. The gate passed throughout: every other probe asks
+  # about PATHS in the jail's own view. verify-sandbox.sh now asserts it via /proc and runs
+  # a negative control without these two flags. Both are enabled here by the site's
+  # singularity.conf ("allow pid ns", "allow ipc ns" = yes).
+  SANDBOX_ARGS=( singularity "${quiet[@]}" exec -e --contain --pid --ipc
+                 --workdir "$out/workdir" )
 
   # Re-inject only what a build genuinely needs, the way scc-singularity does.
   # LMOD_IGNORE_CACHE matters here beyond performance: a cached Lmod scan still
@@ -92,6 +139,34 @@ build_sandbox_args() {
   )
   [ -n "${NSLOTS:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_NSLOTS=$NSLOTS" )
   [ -n "${TMPDIR:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" )
+
+  # SANDBOX_PASS_ENV: names of caller variables to let through the `-e` clean environment,
+  # space-separated. Opt-in with no default, because the case it exists for is a credential
+  # -- for Claude Code, CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, which then needs
+  # no credential FILE bound into the jail at all.
+  #
+  # EXPORTED, NOT ADDED TO SANDBOX_ENV, and that is the whole design. SANDBOX_ENV becomes
+  # the argument list of `env`, so a value in it sits on a command line: visible to every
+  # user on the node through `ps`, and written to argv.txt in the run directory, which
+  # people copy around and attach to tickets. An exported SINGULARITYENV_<name> travels in
+  # the environment instead; only the NAMES are ever recorded (run.meta, the gate).
+  #
+  # Names are validated before ${!name}: indirect expansion of an unchecked string can
+  # run code (`a[$(cmd)]`).
+  #
+  # What this does NOT do: the agent holds the value. With an open network (the jail does
+  # not isolate it) a prompt-injected agent can send it anywhere, and the token is
+  # readable by anything in the jail. Prefer a scoped, revocable credential.
+  SANDBOX_PASS_ENV_SET=(); SANDBOX_PASS_ENV_MISSING=()
+  local pe
+  for pe in ${SANDBOX_PASS_ENV:-}; do
+    if [[ $pe =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && [ -n "${!pe:-}" ]; then
+      export "SINGULARITYENV_$pe=${!pe}"
+      SANDBOX_PASS_ENV_SET+=( "$pe" )
+    else
+      SANDBOX_PASS_ENV_MISSING+=( "$pe" )
+    fi
+  done
 
   # ---- 2. read-only data ------------------------------------------------------
   # MASKING CANNOT UNDO A BIND WITH THE SAME DESTINATION, only one nested under it.

@@ -199,6 +199,9 @@ All optional, all environment variables.
 | `SANDBOX_HOME_FILES` | individual files **bound** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME`; how an agent gets its credential |
 | `SANDBOX_HOME_COPIES` | same syntax, but **copied** — for config the agent rewrites, such as `.claude.json` |
 | `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `results/` and test harness |
+| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets a token with no credential file bound. See [below](#sandbox_pass_env-a-credential-by-environment) |
+| `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
+| `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
 | `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
 
 `SANDBOX_RO_BINDS` is a **string, not an array** — bash arrays cannot be exported, so
@@ -291,6 +294,51 @@ Three consequences of binding rather than copying, all measured:
 - An API key avoids all of this where it applies: `SINGULARITYENV_ANTHROPIC_API_KEY`
   is forwarded like the other `SINGULARITYENV_*` variables.
 
+### `SANDBOX_PASS_ENV`: a credential by environment
+
+```bash
+claude setup-token                                  # once, interactive: prints a token
+export CLAUDE_CODE_OAUTH_TOKEN=...                  # in the launching shell
+export SANDBOX_PASS_ENV="CLAUDE_CODE_OAUTH_TOKEN"
+./run-agent.sh cases/… --agent-cmd 'claude -p "…"'
+```
+
+Names, space-separated; each one that is set in your shell is forwarded through the
+`-e` clean environment. Opt-in, no default.
+
+**Why the value is exported rather than put on the command line.** The jail's
+environment is handed over as arguments to `env`, and an argument is visible to every
+user on the node through `ps` and is written to `argv.txt` in the run directory. An
+exported `SINGULARITYENV_<name>` travels in the environment instead. Only the **names**
+are ever recorded (`pass_env=` in `run.meta`); the gate checks the variable is set
+inside by counting, never printing. Names are validated first — a name like
+`a[$(cmd)]` is refused and listed under `pass_env_missing=`, not expanded.
+
+**What this does not protect.** The agent holds the value, and the jail does not
+isolate the network (see [Known limits](#known-limits)), so a prompt-injected agent can
+send it anywhere. Prefer a scoped credential you can revoke. For Claude Code, per its
+documentation:
+
+- A subscription does **not** include an API key. API keys come from the Anthropic
+  Console and are billed per token, separately.
+- `claude setup-token` prints a one-year OAuth token for `CLAUDE_CODE_OAUTH_TOKEN`,
+  documented for CI and scripts. The docs do not say whether it can be revoked, and
+  `--bare` ignores it.
+- `ANTHROPIC_API_KEY` outranks it. Passing only the names you list means a key in your
+  own shell is **not** carried in, which avoids a surprise per-token bill.
+- The Claude Code legal page limits subscription OAuth to ordinary individual use. A
+  service run for other people should use a Console API key instead.
+
+Measured on the pilot image: with only `CLAUDE_CODE_OAUTH_TOKEN` passed this way and
+nothing in `SANDBOX_HOME_FILES` (`home_files=none`), `claude -p` authenticates inside
+the jail. Interactive mode was not tested with this variable.
+
+**Where to keep the token:** a mode-600 file in your real home, e.g.
+`~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
+jail replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
+read-only into the jail), not in the repo, and not exported from `~/.bashrc`, because
+the variable outranks your saved `/login` and would change your normal Claude sessions.
+
 **The manual version.** The shell starts in `$HOME`, not your repo,
 so a project-scope agent finds nothing until you `cd` — and every repo path is
 read-only inside, so it would then be working somewhere it cannot write. Mounting the
@@ -318,6 +366,9 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | this harness (`cases/`, `results/`) | masked — the answer key is not readable |
 | the workspace | the only writable path |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
+| host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
+| process count | capped — `ulimit -u`, your current tasks plus 2048 by default |
+| privileges | none — `CapEff` all zero, `no_new_privs` set (asserted, not enforced by this repo) |
 
 The one deliberate hole: a file placed with `SANDBOX_HOME_FILES` is bound read-write,
 so writes to it reach the real file outside. That is what lets a credential refresh,
@@ -440,6 +491,25 @@ gets a clean answer.
 - A toolchain, if the agent is expected to build anything.
 
 ## Known limits
+
+- **The network is open.** The jail shares the host network, so anything the agent can
+  read, including a credential passed in, can be sent to any host. Measured: an
+  unprivileged `singularity exec --net --network none` **does work** here (only `lo`
+  inside; the bridged `--net` is refused), so isolation is possible. It is **not
+  enabled, by decision**: an agent that needs its model API would then need a host-side
+  proxy reachable from inside, and that proxy will not be built.
+- **Everything you can read under the site dirs, the agent can read.** `/project*`,
+  `/restricted`, `/usr*` and the rest are bound read-only, and POSIX permissions are the
+  only filter. That includes `.env` files, keys and tokens in directories you can read.
+  Your own `$HOME` is replaced by the private one, so `~/.ssh` and `~/.aws` are not
+  there. If that matters, run evaluations as an account with narrow access.
+- **The kernel is shared.** Singularity gives mount, PID and IPC isolation, not a
+  separate kernel. gVisor and Firecracker would, but need root or a hypervisor, which a
+  shared compute node does not offer. No syscall filter is applied (`Seccomp: 0`); one
+  is possible with `--security seccomp:<profile>` but has not been measured here.
+- **The process cap is only a ceiling on a runaway fork loop.** It was measured to
+  reach the jail, not exercised under load. It counts every task you own on the node,
+  so a node busy with your other work leaves less room.
 
 - **Container-in-container is unresolved.** Nested Singularity fails in the pilot with
   `libsubid.so.3: cannot open shared object file` — an alma8 binary against CentOS 7

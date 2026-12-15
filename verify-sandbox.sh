@@ -83,6 +83,7 @@ else
   echo "   tree=$PKG_ROOT  case=<none>  nothing is blinded"
 fi
 
+apply_sandbox_limits
 build_sandbox_args "$IMAGE" "$PKG_ROOT" "$PKG" "$VER" "$WORK" "$OUT" "$EMPTY" \
                    "${BLIND_PATHS[@]}"
 [ "$SANDBOX_BLINDED" = 1 ] || echo "  note  $PKG/$VER not present under $PKG_ROOT; nothing to blind"
@@ -131,6 +132,25 @@ if [ -n "$PRIOR_VER" ]; then
   t prior "$(ls -A "'"$PKG_ROOT"'/'"$PKG"'/'"$PRIOR_VER"'" 2>/dev/null | wc -l)"'
 fi
 
+# THE /proc BYPASS. Every other blinding probe asks about a path in the jail's OWN mount
+# namespace, where the masks are. A host process outside the jail has its own, so if the
+# jail can see it, /proc/<pid>/root/<target> lists the unmasked target -- measured with a
+# --contain-only jail, which passed every other check here while this leaked. Sums the
+# entries seen through every other same-user process; any nonzero total is a leak.
+# Empty without a target, like the rest of the blinding probes.
+PROC_LEAK_PROBE=""
+if [ "$SANDBOX_BLINDED" = 1 ]; then
+  PROC_LEAK_PROBE='
+  _pl=0
+  for _pp in $(ls /proc | grep -E "^[0-9]+$"); do
+    [ "$_pp" = "$$" ] && continue
+    [ "$(stat -c %u /proc/$_pp 2>/dev/null)" = "$(id -u)" ] || continue
+    _pl=$((_pl + $(ls -A "/proc/$_pp/root'"$PKG_ROOT/$PKG/$VER"'" 2>/dev/null | wc -l)))
+  done
+  t viaproc "$_pl"'
+fi
+BLIND_PROBE="$BLIND_PROBE$PROC_LEAK_PROBE"
+
 # Nested mounts under the site dirs get their own :ro bind (jail.sh section 2), because
 # ro on a parent does not propagate into a filesystem mounted inside it. Asserted by a
 # WRITE, and specifically by the error: "Permission denied" is what the hole looked
@@ -148,6 +168,17 @@ if [ "${#SANDBOX_RO_NESTED[@]}" -gt 0 ]; then
     fi
   done
   t nested "$_nn"'
+fi
+
+# SANDBOX_PASS_ENV: confirm each passed variable is actually SET inside, counting names
+# only -- the value is a credential and must never reach the log. Names were validated in
+# jail.sh, so they are safe to embed.
+PASSENV_PROBE=""
+if [ "${#SANDBOX_PASS_ENV_SET[@]}" -gt 0 ]; then
+  PASSENV_PROBE='
+  _pe=0
+  for _n in '"${SANDBOX_PASS_ENV_SET[*]}"'; do [ -n "${!_n:-}" ] && _pe=$((_pe+1)); done
+  t passenv "$_pe"'
 fi
 
 # Every probe in ONE container instance, so this tests the real composed mount set
@@ -170,7 +201,12 @@ out=$(env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -lc '
   # Informational only, and deliberately a no-op submission: -verify makes qsub check
   # and print rather than queue anything. On the pilot this cannot even load its
   # libraries, which is why the CHECKS below assert the mask, not the outcome.
-  t qsubrun "$(qsub -verify -b y /bin/true 2>&1 | tr "\n" " " | cut -c1-60)"'"$BLIND_PROBE$NESTED_PROBE$AB_PROBE$EXTRA_PROBE"'
+  t qsubrun "$(qsub -verify -b y /bin/true 2>&1 | tr "\n" " " | cut -c1-60)"
+  t pids "$(ls /proc | grep -cE "^[0-9]+$")"
+  t capeff "$(sed -n "s/^CapEff:[[:space:]]*//p" /proc/self/status)"
+  t nonewprivs "$(sed -n "s/^NoNewPrivs:[[:space:]]*//p" /proc/self/status)"
+  t seccomp "$(sed -n "s/^Seccomp:[[:space:]]*//p" /proc/self/status)"
+  t nproc "$(ulimit -u)"'"$PASSENV_PROBE$BLIND_PROBE$NESTED_PROBE$AB_PROBE$EXTRA_PROBE"'
 ' 2>&1)
 
 g() { sed -n "s/^$1=//p" <<<"$out"; }
@@ -247,6 +283,51 @@ else
                          "the host as $USER, can write /share, and sees the unmasked target."
 fi
 
+echo "  --- process isolation and privileges ---"
+# A private PID namespace. Without it the jail sees every host process, and
+# /proc/<pid>/root of a same-user one is an UNMASKED view of the filesystem -- the target
+# is readable through it, and /proc/<pid>/environ exposes the launching shell's
+# variables. Inside the namespace there is only the probe's own shell and its children,
+# so the bound is loose on purpose: a leak shows hundreds (284 measured), not dozens.
+if [ "$(g pids)" -le 30 ] 2>/dev/null; then
+  printf '  ok    %-46s %s visible\n' "host processes hidden (private PID ns)" "$(g pids)"; pass=$((pass+1))
+else
+  printf '  FAIL  %-46s %s visible — host /proc/<pid>/root and environ are reachable\n' \
+         "host processes hidden (private PID ns)" "$(g pids)"; fail=$((fail+1))
+fi
+if [ "$SANDBOX_BLINDED" = 1 ]; then
+  check "target not readable via /proc/<pid>/root" 0 "$(g viaproc)"
+fi
+# Asserted, not enforced by us: Singularity runs the user unprivileged and the starter
+# drops everything, so these were true when first measured (CapEff/CapBnd all zero,
+# NoNewPrivs 1) and nothing here turns them on. Honest limit of the check: there is no
+# way to break them short of running the jail as root, so unlike the PID checks it has no
+# negative control -- it guards against an image or site config change, not a local edit.
+check "no effective capabilities (CapEff)"  0000000000000000 "$(g capeff)"
+check "no_new_privs set"                    1        "$(g nonewprivs)"
+# Informational: 0 means NO seccomp filter. Singularity can apply one (--security
+# seccomp:<profile>) but it needs a profile and possibly admin support; not asserted
+# because the page's custom-profile advice has not been measured here.
+printf '  note  %-46s %s (0 = no syscall filter)\n' "seccomp mode" "$(g seccomp)"
+# The process cap must SURVIVE the container: asserted against the limit the launcher
+# actually has in force, read from inside. Measured without apply_sandbox_limits the
+# same probe reads 513117 (the node ceiling), so this fails if the limit is dropped
+# anywhere between the launcher and the jail. Skipped, loudly, when switched off.
+if [ -n "$SANDBOX_NPROC_LIMIT" ] && [ "$SANDBOX_NPROC_LIMIT" != unlimited ]; then
+  check "process cap reaches the jail (ulimit -u)" "$SANDBOX_NPROC_LIMIT" "$(g nproc)"
+else
+  printf '  note  %-46s %s\n' "process cap" "OFF (SANDBOX_MAX_PROCS=0) — a fork loop is uncapped"
+fi
+
+if [ "${#SANDBOX_PASS_ENV_SET[@]}" -gt 0 ]; then
+  check "passed env vars set inside (${SANDBOX_PASS_ENV_SET[*]})" "${#SANDBOX_PASS_ENV_SET[@]}" "$(g passenv)"
+  printf '  WARN  %-46s %s\n' "credential in the jail's environment" \
+         "the agent can read it, and the network is open"
+fi
+if [ "${#SANDBOX_PASS_ENV_MISSING[@]}" -gt 0 ]; then
+  printf '  note  %-46s %s\n' "SANDBOX_PASS_ENV not set/invalid, NOT passed" "${SANDBOX_PASS_ENV_MISSING[*]}"
+fi
+
 echo "  --- home isolation ---"
 # The site bind list contains /usr1../usr4, and $HOME lives under one of them, so a
 # read-only site bind lands ON TOP of --contain's tmpfs and the real home reappears --
@@ -302,6 +383,37 @@ if [ "$SANDBOX_BLINDED" = 1 ]; then
     printf '  FAIL  %-46s %s\n' "mis-ordered binds DO fail to blind" \
       "got 0 entries — the mask is not what is hiding the target; this check proves nothing"
     fail=$((fail+1))
+  fi
+fi
+
+# ---- the PID-namespace negative control -------------------------------------------
+# Same argv with --pid and --ipc REMOVED. It must leak: host processes visible and, when
+# there is a target, the unmasked target readable through them. Without this a passing
+# "host processes hidden" could just mean the node happened to be quiet.
+echo "  --- private PID namespace (negative control) ---"
+NOPID_ARGS=()
+for _a in "${SANDBOX_ARGS[@]}"; do
+  case "$_a" in --pid|--ipc) ;; *) NOPID_ARGS+=( "$_a" ) ;; esac
+done
+nopid=$(env "${SANDBOX_ENV[@]}" "${NOPID_ARGS[@]}" /bin/bash -lc '
+  t() { printf "%s=%s\n" "$1" "$2"; }
+  t pids "$(ls /proc | grep -cE "^[0-9]+$")"'"$PROC_LEAK_PROBE"'
+' 2>/dev/null)
+g2() { sed -n "s/^$1=//p" <<<"$nopid"; }
+if [ "$(g2 pids)" -gt 30 ] 2>/dev/null; then
+  printf '  ok    %-46s %s visible, as expected\n' "without --pid/--ipc host procs DO show" "$(g2 pids)"
+  pass=$((pass+1))
+else
+  printf '  FAIL  %-46s got %s — the PID checks above prove nothing\n' \
+         "without --pid/--ipc host procs DO show" "$(g2 pids)"; fail=$((fail+1))
+fi
+if [ "$SANDBOX_BLINDED" = 1 ]; then
+  if [ "$(g2 viaproc)" -gt 0 ] 2>/dev/null; then
+    printf '  ok    %-46s %s entries leak, as expected\n' "without --pid the target DOES leak via /proc" "$(g2 viaproc)"
+    pass=$((pass+1))
+  else
+    printf '  FAIL  %-46s got 0 — the /proc check above proves nothing\n' \
+           "without --pid the target DOES leak via /proc"; fail=$((fail+1))
   fi
 fi
 

@@ -110,6 +110,8 @@ done <<< "${SANDBOX_HOME_COPIES:-}"
 # production, or read the answer while the report calls it blinded.
 if [ -n "$CASE" ]; then GATE_ARGS=( "$CASE" --image "$IMAGE" )
                  else GATE_ARGS=( --image "$IMAGE" ); fi
+# Process cap, applied here so the gate (a child) and the jail are both bound by it.
+apply_sandbox_limits
 if ! "$HERE/verify-sandbox.sh" "${GATE_ARGS[@]}" >"$OUT/verify.log" 2>&1; then
   echo "REFUSING TO RUN — sandbox verification failed. See $OUT/verify.log" >&2
   tail -20 "$OUT/verify.log" >&2
@@ -147,6 +149,10 @@ fi
   # Paths only. Never the contents -- one of these is usually a credential.
   echo "home_files=${SANDBOX_HOME_FILES_BOUND[*]:-none}"
   echo "home_copies=${HOME_COPIED[*]:-none}"
+  # Names only, for the same reason. Never the values: they are credentials.
+  echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
+  echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"
+  echo "nproc_limit=${SANDBOX_NPROC_LIMIT:-off}"
   # Extra masks, applied and requested-but-absent. The second line is the one that
   # matters when a report is doubted: it says which answer surface was NOT hidden.
   echo "blind_masked=${SANDBOX_BLIND_MASKED[*]:-none}"

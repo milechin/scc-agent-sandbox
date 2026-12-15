@@ -62,6 +62,16 @@ the mount root — fails with `EACCES` on permissions, so the gate must assert `
 specifically. Nothing else in the site list has nested mounts *today*; the enumeration
 is per-host and per-run for that reason, and must not be turned back into a list.
 
+**Mounts are not the only view of the filesystem.** `--contain` does not unshare PID, so
+the jail saw ~284 host processes, and `/proc/<pid>/root/share/pkg.7/<pkg>/<ver>` of any
+same-user process outside listed the **unmasked** target (a process's root is its own
+mount namespace, where no mask exists); `/proc/<pid>/environ` of those processes was
+readable too. Every other probe asked about a path in the jail's own view, so the gate
+passed throughout. `jail.sh` passes `--pid --ipc`, and the gate asserts the leak through
+`/proc` plus a negative control that rebuilds the argv without them and requires the leak
+to reappear. When adding an isolation control, ask what *other* route reaches the thing
+it guards.
+
 Two consequences that are easy to break:
 
 - Each mask gets its **own** directory under `$emptydir` (`_mask` numbers them). A
@@ -85,6 +95,17 @@ default because the case it exists for is a credential. Bound rather than copied
 live token lands in a run directory; read-write so token refresh works, which is also
 the only write path from the jail back into the real home. Measured: an in-place write
 to a bind-mounted file reaches the host, an atomic rename over it does not.
+
+`SANDBOX_PASS_ENV` is the third route for a credential: names of variables to let through
+`-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
+a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
+`ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
+Names are validated before `${!name}`, which would otherwise expand `a[$(cmd)]`.
+
+`apply_sandbox_limits` (a `ulimit -u`, called by both scripts) is a ceiling on a runaway
+fork loop. The default is *current threads + headroom*, not a constant: RLIMIT_NPROC
+counts every task of the real user on the node, threads included, so a fixed number can
+break the launch itself.
 
 `SANDBOX_HOME_COPIES` is the copy counterpart, for config the agent **rewrites**. The
 split is load-bearing and was found the hard way: binding only the credential still
@@ -115,7 +136,8 @@ SANDBOX_VERBOSE=1 ./verify-sandbox.sh cases/…             # restore Singularit
 shellcheck jail.sh run-agent.sh verify-sandbox.sh         # sources carry shellcheck directives; not installed by default
 ```
 
-There is no single-test runner: the gate is one script and prints per-check `ok`/`FAIL`
+The gate needs a compute node (`$NSLOTS` set) and the pilot image; it is read-only with
+respect to `/share`. There is no single-test runner: the gate is one script and prints per-check `ok`/`FAIL`
 lines. To iterate on one check, edit the probe block in `verify-sandbox.sh` — all probes
 share one container invocation on purpose.
 
@@ -173,6 +195,11 @@ These came out of building it, usually the hard way.
 5. **BU-specific by construction.** The site bind list, `/share/pkg.N`, and the image
    path are baked into `jail.sh`. Fine for RCS; if outside contributors are wanted,
    those want to become configuration — easier before people fork it.
+6. **Interactive mode with `SANDBOX_PASS_ENV` is untested.** Scripted `claude -p`
+   authenticates inside the jail from `CLAUDE_CODE_OAUTH_TOKEN` alone (measured, no
+   credential file bound). `--shell` with the TUI still needs the `SANDBOX_HOME_COPIES`
+   seed for onboarding and folder trust; whether the token alone satisfies its login
+   screen was not checked.
 
 ## Decided and reverted — do not relitigate without new information
 
@@ -182,16 +209,19 @@ These came out of building it, usually the hard way.
   glancing at an empty directory. The module system already reports the version as
   non-existent, so the normal question gets a clean answer. `jail.sh` keeps a comment
   where the code would go.
+- **Network isolation and a credential proxy** were measured and declined by the
+  maintainer: no proxy will be built. Unprivileged `--net --network none` works on
+  singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
+  from its model API, so using it needs a host-side proxy reachable from inside. The
+  network therefore stays open and a credential passed in (`SANDBOX_PASS_ENV`,
+  `SANDBOX_HOME_FILES`) can be exfiltrated; the README states this under Known limits.
+- **Ideas from Anthropic's secure-deployment guide that were considered and not built**
+  (the page's container recipe is Docker; this is Singularity on a shared node with no
+  root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd
+  setting. A `noexec` workspace would break the task, since the agent builds and runs
+  what it compiles. Claude Code's own permission/sandbox mode would change the agent
+  under test, against the agent-agnostic rule. Capability drop, `no_new_privs` and
+  seccomp were checked: `CapEff` already 0 and `NoNewPrivs` 1, `Seccomp` 0 (no filter).
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
   read-write, which is right for interactive work and wrong for a jail. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.
-
-## Verification
-
-```bash
-./verify-sandbox.sh cases/fftw-3.3.8.env    # the gate — must pass before any run
-./run-agent.sh      cases/fftw-3.3.8.env --shell
-```
-
-Run the gate after any change to `jail.sh`. It needs a compute node (`$NSLOTS` set)
-and the pilot image; it is read-only with respect to `/share`.
