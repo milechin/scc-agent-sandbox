@@ -45,13 +45,13 @@ TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN                    # the variable Claude Code 
 ```
 
 ```bash
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude                    # interactive
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude -- -p "…"          # arguments for claude
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude --cmd 'claude -p "…"'   # scripted, captured
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude                    # interactive
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude -- -p "…"          # arguments for claude
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude --cmd 'claude -p "…"'   # scripted, captured
 ```
 
 `my.conf` is the [sandbox config](../scc-sandbox.conf.example): image, mounts, masks. It knows
-nothing about Claude. Anything before `--` goes to `scc-sandbox run`; anything after goes to
+nothing about Claude. Anything before `--` goes to `scc-sandbox`; anything after goes to
 Claude Code.
 
 That is enough for both `claude -p` and the interactive TUI: the token logs you in. The
@@ -67,7 +67,7 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 CLAUDE=$(readlink -f ~/.local/bin/claude)                # readlink -f: binding the symlink would dangle
 
 export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
-scc-sandbox run --image "$IMG" --workdir "$PWD" \
+scc-sandbox --image "$IMG" --workdir "$PWD" \
     --ro-bind "$CLAUDE:$HOME/.local/bin/claude" --setenv PREPEND_PATH=$HOME/.local/bin \
     --pass-env CLAUDE_CODE_OAUTH_TOKEN \
     --shell --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'

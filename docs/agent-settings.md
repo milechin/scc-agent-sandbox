@@ -21,7 +21,7 @@ Anything else of that kind, such as a second test harness, goes in the config:
 MASKS=( $CONFIG_DIR/sandbox_files $CONFIG_DIR/tests )     # in scc-sandbox.conf
 ```
 ```bash
-scc-sandbox run --config my.conf --workdir ~/proj \
+scc-sandbox --config my.conf --workdir ~/proj \
     --out /projectnb/dvm-rcs/temp/runs/my-run-$(date +%Y%m%d-%H%M%S)
 ```
 
@@ -55,7 +55,7 @@ load twice.)
 # agents/claude.sh: the token lives in a mode-600 file, read at launch and passed in by name
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN
-# or, for a one-off, a variable already in your shell: scc-sandbox run … --pass-env ANTHROPIC_API_KEY
+# or, for a one-off, a variable already in your shell: scc-sandbox … --pass-env ANTHROPIC_API_KEY
 ```
 
 For a one-off, `--pass-env NAME` passes a variable that is set in your shell (the *name* goes on

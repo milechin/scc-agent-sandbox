@@ -30,9 +30,9 @@ git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox   # 
 ~/scc-agent-sandbox/install.sh             # symlinks scc-sandbox into ~/bin (or a DIR)
 cp ~/scc-agent-sandbox/scc-sandbox.conf.example ~/myproj/scc-sandbox.conf    # then edit it
 
-scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell   # a shell inside
-scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude   # Claude Code inside
-scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude -- -p 'summarise this repo'
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell   # a shell inside
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude   # Claude Code inside
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude -- -p 'summarise this repo'
 ```
 
 `--workdir` is the project. The sandbox's settings live in the config, a shell file you name
@@ -72,7 +72,7 @@ variables), `RO_BINDS` and `NAME`.
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
-- **What runs:** `scc-sandbox run` needs a mode: `--shell` gives a shell, `--shell --cmd STR`
+- **What runs:** `scc-sandbox` needs a mode: `--shell` gives a shell, `--shell --cmd STR`
   runs STR live, `--cmd STR` alone runs it scripted with output captured, and `verify` runs the
   gate and nothing else. To start an agent, add `--agent NAME` ([Agents](#agents)).
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
@@ -141,8 +141,8 @@ cd scc-agent-sandbox
 
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ./scc-sandbox verify --image "$IMG"                          # prove the sandbox
-./scc-sandbox run    --image "$IMG" --shell                  # a shell inside it
-./scc-sandbox run    --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
+./scc-sandbox    --image "$IMG" --shell                  # a shell inside it
+./scc-sandbox    --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
 ```
 
 Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the
@@ -171,9 +171,9 @@ give by hand (so the sandbox is still composed in one place and the gate checks 
 runs). With `--agent` and no `--shell`/`--cmd`, `run` starts the agent live on your terminal:
 
 ```bash
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude                    # Claude Code, live
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude -- -p 'hello'      # after --, arguments for the agent
-scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude --cmd "claude -p hi"   # your own command, captured
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude                    # Claude Code, live
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude -- -p 'hello'      # after --, arguments for the agent
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude --cmd "claude -p hi"   # your own command, captured
 ```
 
 `agents/claude.sh` is the one shipped; edit its first lines (or copy it): `AGENT_EXECUTABLE`,
@@ -188,7 +188,7 @@ copy anywhere, give its path: `--agent ./my-claude.sh`.
 1. Create a subscription token once: `claude setup-token`, stored in a mode-600 file
    (`~/.config/claude/claude-oauth-token`), never exported from `~/.bashrc`.
 2. Check the paths at the top of `agents/claude.sh`.
-3. `scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude`.
+3. `scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude`.
 
 That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
 purpose, so the TUI shows its first-run setup screens on each run. Without `--agent`, the same
@@ -208,7 +208,7 @@ store. So the usual invocation is from the agent under test:
 S=/projectnb/<your-project>/scc-agent-sandbox   # the clone, once
 cd /projectnb/<your-project>/my-agent           # the agent under test
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-"$S/scc-sandbox" run --image "$IMG" --shell
+"$S/scc-sandbox" --image "$IMG" --shell
 ```
 
 `--out <dir>` overrides the location outright. Running from inside the clone, as the

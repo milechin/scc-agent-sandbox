@@ -1,7 +1,7 @@
 #!/bin/bash
 # agents/lib.sh — the agent-settings loader. SOURCED by scc-sandbox, never executed.
 #
-# An agent is a small settings file (agents/claude.sh, agents/TEMPLATE.sh). `scc-sandbox run
+# An agent is a small settings file (agents/claude.sh, agents/TEMPLATE.sh). `scc-sandbox
 # --agent claude` sources it and turns its settings into the same flags you could give by hand,
 # so the sandbox is still composed in one place and the gate verifies exactly what runs. The
 # sandbox config (scc-sandbox.conf) stays about the sandbox; everything about one agent is here.

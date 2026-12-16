@@ -1,8 +1,8 @@
-# Claude Code, for `scc-sandbox run --agent claude`. Settings only: sourced by scc-sandbox, which
+# Claude Code, for `scc-sandbox --agent claude`. Settings only: sourced by scc-sandbox, which
 # builds the sandbox flags from them (agents/lib.sh explains each).
 #
-#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude
-#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude -- -p "summarise this repo"
+#   scc-sandbox --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude
+#   scc-sandbox --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude -- -p "summarise this repo"
 #
 # Everything about Claude lives HERE; the sandbox config is only about the sandbox. Edit the
 # settings below, or copy this file and name it with --agent ./my-claude.sh. Create the token once

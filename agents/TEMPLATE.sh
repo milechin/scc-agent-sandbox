@@ -1,5 +1,5 @@
 # Template for another agent. Copy to agents/<agent>.sh and edit, then run:
-#   scc-sandbox run --config my.conf --workdir DIR --agent <agent> [-- agent arguments]
+#   scc-sandbox --config my.conf --workdir DIR --agent <agent> [-- agent arguments]
 # (or keep your copy anywhere and give its path: --agent ./my-agent.sh). See agents/lib.sh.
 
 AGENT_NAME=myagent

@@ -206,8 +206,8 @@ inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ./scc-sandbox verify --image $IMG                         # the core gate, bare sandbox: 14 checks
 ./scc-sandbox verify --image $IMG --ro-dir @scc           # …with the SCC dirs mounted: 17 — run after ANY lib/ change
-./scc-sandbox run    --image $IMG --ro-dir @scc --mask DIR --cmd '…'   # a workload-free run
-./scc-sandbox run    --config my.conf --workdir DIR       # the agent from a config, in DIR (see scc-sandbox.conf.example)
+./scc-sandbox        --image $IMG --ro-dir @scc --mask DIR --cmd '…'   # a workload-free run (`run` is the default verb)
+./scc-sandbox        --config my.conf --workdir DIR --agent claude   # an agent from a config, in DIR (see scc-sandbox.conf.example)
 ST=workloads/software-test/software-test.sh; C=workloads/software-test/cases/fftw-3.3.8.env
 $ST verify $C                                    # the gate with the software-test checks
 $ST run    $C --shell                            # interactive, inside the sandbox

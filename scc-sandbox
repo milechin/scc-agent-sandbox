@@ -1,10 +1,12 @@
 #!/bin/bash
 # scc-sandbox — run an agent or any untrusted work in a verified Singularity sandbox on the SCC.
 #
-#   scc-sandbox run    --config FILE --workdir DIR --shell    # a shell in the sandbox (an agent: --agent claude)
-#   scc-sandbox run    --config FILE --workdir DIR --cmd 'STR'   # scripted; output captured
-#   scc-sandbox run    --image IMG --shell                    # a bare shell, no config at all
-#   scc-sandbox verify [same flags]                           # prove the sandbox; run nothing
+#   scc-sandbox --config FILE --workdir DIR --agent claude   # an agent, live on your terminal
+#   scc-sandbox --config FILE --workdir DIR --shell          # a shell in the sandbox
+#   scc-sandbox --config FILE --workdir DIR --cmd 'STR'      # scripted; output captured
+#   scc-sandbox --image IMG --shell                          # a bare shell, no config at all
+#   scc-sandbox verify [same flags]                          # prove the sandbox; run nothing
+# (`run` is the default verb: `scc-sandbox run …` means the same.)
 #
 # flags (repeatable ones are marked *):
 #   --config FILE       project settings, a shell file (see scc-sandbox.conf.example). ALWAYS
@@ -85,11 +87,13 @@ unset _SBX_PARENT
 usage() { awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; }
 die() { echo "scc-sandbox: $*" >&2; exit 2; }
 
+# `run` is the default: the word may be left out (`scc-sandbox --config … --agent claude`).
 CMD=${1:-}
 case "$CMD" in
   verify|run) shift ;;
   -h|--help|"") usage; [ -n "$CMD" ] && exit 0; exit 2 ;;
-  *) die "unknown command '$CMD' (verify | run)" ;;
+  -*) CMD=run ;;
+  *) die "unknown command '$CMD' (verify, or run which is the default and can be left out)" ;;
 esac
 
 need() { [ "$2" -ge 2 ] || die "$1 needs a value"; }

@@ -4,8 +4,8 @@
 # configs you did not write. Every setting is optional. Relative paths in THIS file are
 # relative to this file's directory ($CONFIG_DIR is available if you want it explicitly).
 #
-#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --shell
-#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude
+#   scc-sandbox --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --shell
+#   scc-sandbox --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude
 
 # The Singularity image (or give --image for one run).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
