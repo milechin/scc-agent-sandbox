@@ -42,7 +42,7 @@
 SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")}"
 
 # SITE DIRECTORIES. The sandbox mounts NONE by default: only the image, the workspace, the
-# private $HOME and $TMPDIR. What else is visible is opt-in through SANDBOX_RO_DIRS -- a
+# private $HOME (plus $TMPDIR with SANDBOX_HOST_TMPDIR). What else is visible is opt-in through SANDBOX_RO_DIRS -- a
 # STRING, one path per line, like SANDBOX_RO_BINDS (bash arrays cannot be exported, so an
 # array set in the caller's shell silently never arrives). scc-sandbox fills it from
 # `--ro-dir` and the config's RO_DIRS. Every entry gets its :ro bind, nested mounts
@@ -162,7 +162,8 @@ build_sandbox_args() {
     "SINGULARITYENV_USER=${USER:-$(id -un)}"
   )
   [ -n "${NSLOTS:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_NSLOTS=$NSLOTS" )
-  [ -n "${TMPDIR:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" )
+  # $TMPDIR is only meaningful inside when the host's is bound (SANDBOX_HOST_TMPDIR, section 5).
+  [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && [ -n "${TMPDIR:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" )
   # NON-SECRET values only: these sit on the `env` command line, so every user on the node
   # can read them through `ps` and they are written to argv.txt. A credential goes through
   # SANDBOX_PASS_ENV below, which exports it instead. Names are validated by the caller.
@@ -268,12 +269,19 @@ build_sandbox_args() {
   SANDBOX_ARGS+=( --bind "$out/homedir:$HOME" )
 
   # ---- 4. writable workspace --------------------------------------------------
-  # The only writable place on the shared filesystems ($HOME, /tmp and $TMPDIR are writable too). Bound AFTER the read-only dirs so it wins if
-  # it happens to live under one of them (a workspace under /projectnb is normal).
+  # The only writable place on the shared filesystems ($HOME and the private /tmp are writable
+  # too, and $TMPDIR if enabled). Bound AFTER the read-only dirs so it wins if it happens to
+  # live under one of them (a workspace under /projectnb is normal).
   SANDBOX_ARGS+=( --bind "$work:$work" )
 
-  # ---- 5. scratch -------------------------------------------------------------
-  [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] && SANDBOX_ARGS+=( --bind "$TMPDIR:$TMPDIR" )
+  # ---- 5. scratch (opt-in) ------------------------------------------------------
+  # Off by default: --contain already gives a private /tmp, and the HOST's /tmp is never
+  # bound. SANDBOX_HOST_TMPDIR=1 additionally binds the host's $TMPDIR (the node's per-job
+  # scratch) read-write, for work that needs more than the 64 MB private /tmp. scc-sandbox
+  # refuses it when $TMPDIR is /tmp itself, which would hand over the host's /tmp.
+  if [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
+    SANDBOX_ARGS+=( --bind "$TMPDIR:$TMPDIR" )
+  fi
 
   # ---- 6. agent runtime --------------------------------------------------
   # Set by the caller: what to bind so the agent binary exists inside. Optional -- an

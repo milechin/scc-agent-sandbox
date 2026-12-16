@@ -48,7 +48,8 @@ runs the gate and nothing else.
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
 - **Only the essentials are mounted.** The sandbox has the image, your workdir (writable), your
-  private `$HOME` and `$TMPDIR`. The site's shared filesystems (`/share`, `/project*`,
+  private `$HOME`. The host's `/tmp` is never bound, and its `$TMPDIR` only with `--host-tmpdir`
+  (or `HOST_TMPDIR=1`). The site's shared filesystems (`/share`, `/project*`,
   `/restricted`, `/net`, `/usr/local` ...) are **not** there unless the config lists them in
   `RO_DIRS` (or you pass `--ro-dir`); each is then bound read-only. `@scc` stands for the
   SCC's whole standard list, which `scc-sandbox.conf.example` shows commented out.
@@ -305,6 +306,7 @@ and `--note` repeat):
 |---|---|
 | `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
 | `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the writable workspace, and where the agent starts |
+| `--host-tmpdir` | also bind the host's `$TMPDIR` (the node's job scratch) read-write, for work that needs more than the private 64 MB `/tmp`. The host's `/tmp` is never bound, and a `$TMPDIR` that *is* `/tmp` is refused. Config: `HOST_TMPDIR=1`; environment: `SANDBOX_HOST_TMPDIR=1` |
 | `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
 | `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |
@@ -518,7 +520,7 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
 | this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked where its filesystem is mounted — a workload's answer key is not readable. A run directory inside the workdir is masked too |
-| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run, discarded or kept in the run directory), and `$TMPDIR`, which is the node's real scratch directory |
+| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run tmpfs, capped at 64 MB, never the host's), and the host's `$TMPDIR` **only if you pass `--host-tmpdir`** |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
 | process count | capped — `ulimit -u`, your current tasks plus 2048 by default |

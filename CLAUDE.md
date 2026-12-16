@@ -41,7 +41,8 @@ with the run. `install.sh` symlinks the command onto `PATH`; every script resolv
 with `readlink -f`, so a symlink works (it used to be the documented failure).
 
 **The sandbox mounts no site directories by default** — only the image, the workspace, the private
-`$HOME` and `$TMPDIR`. `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
+`$HOME`; the host's `/tmp` is never bound and its `$TMPDIR` only with `--host-tmpdir` / `HOST_TMPDIR=1` / `SANDBOX_HOST_TMPDIR`
+(refused if `$TMPDIR` is `/tmp` itself; the software-test workload passes it for build scratch). `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
 and `@scc` is the SCC's standard list. The software-test workload passes `--ro-dir @scc`. If the
 run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
 added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript. `--cwd`
@@ -271,7 +272,7 @@ These came out of building it, usually the hard way.
 7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
    Interactive mode (`scc-sandbox run --config` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
    against the real credential need the user to run them; the token file is never read by the
-   assistant. Known quirk when testing from `/scratch`: `$TMPDIR` is bound read-write, so a
+   assistant. Known quirk when testing from `/scratch` with `--host-tmpdir`: `$TMPDIR` is bound read-write, so a
    write beside the workdir succeeds there. That is the scratch bind, not the workdir.
 
 ## Decided and reverted — do not relitigate without new information

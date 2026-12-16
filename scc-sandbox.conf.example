@@ -26,7 +26,8 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #PASS_ENV=( ANTHROPIC_API_KEY )
 
 # SITE DIRECTORIES. By default the sandbox mounts ONLY the image, your --workdir (writable),
-# your private home and $TMPDIR. None of the SCC's shared filesystems are there until you
+# and your private home (the host's /tmp is never mounted, and its $TMPDIR only with
+# HOST_TMPDIR=1 below). None of the SCC's shared filesystems are there until you
 # list them: uncomment what this project actually needs. Each is bound READ-ONLY, nested
 # mounts included, so the agent can read them and never write them. Listing one here also
 # makes everything under it readable, so keep the list as short as the task allows. This
@@ -56,6 +57,10 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #RO_BINDS=( /projectnb/myproj/refs:/projectnb/myproj/refs )
 #HOME_FILES=( )
 #HOME_COPIES=( "$CONFIG_DIR/claude-seed.json:.claude.json" )
+
+# Also bind the host's $TMPDIR (the node's per-job scratch) read-write, for work that needs more
+# than the private 64 MB /tmp. The host's /tmp is never bound. Named HOST_TMPDIR, not TMPDIR.
+#HOST_TMPDIR=1
 
 # The project directory: writable, and where the agent starts. --workdir overrides it.
 #WORKDIR=code
