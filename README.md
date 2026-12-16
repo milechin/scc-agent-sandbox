@@ -76,6 +76,26 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
     --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
 ```
 
+**The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
+The jail replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
+`SANDBOX_AGENT_DIR` (above) binds a whole directory and puts its `bin/` on `PATH`. To bind
+only the one file — Claude Code's installer leaves `~/.local/bin/claude` as a symlink to a
+single native binary — use `SANDBOX_RO_BINDS` and call it by absolute path:
+
+```bash
+export SANDBOX_RO_BINDS="$(readlink -f ~/.local/bin/claude):$HOME/.local/bin/claude"
+CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)" \
+SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN \
+"$S/scc-sandbox" run --image "$IMG" --cmd "$HOME/.local/bin/claude -p 'Reply AUTHOK'"
+```
+
+`readlink -f` matters: binding the symlink itself would leave it dangling inside. Measured
+with Claude Code 2.1.348: `claude --version` runs in the jail, and `claude -p` authenticates
+from the environment token alone (`home_files=none`). `PATH` inside is clean, which is why
+the command is an absolute path. A version upgrade changes the symlink target, so
+resolve it at launch as above rather than hard-coding it. See
+[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for the token.
+
 **Both lines are needed to stop Claude asking you to authenticate**, and they do
 different jobs — binding only the credential is not enough, which is easy to get
 wrong because it *looks* like it should be:
@@ -194,7 +214,6 @@ Environment, all optional:
 |---|---|
 | `SANDBOX_AGENT_DIR` | bound read-only so the agent exists inside; its `bin/` goes on `PATH` |
 | `SANDBOX_RO_BINDS` | extra read-only binds, **one `src:dst` per line** |
-| `SANDBOX_CAPTURE_AT` | only for an agent whose state dir is *not* under `$HOME` |
 | `SANDBOX_VERBOSE=1` | restore Singularity's INFO/WARNING output when diagnosing |
 | `SANDBOX_IMAGE` | the image when `--image` is not given |
 | `SANDBOX_RO_DIRS` | replaces the default site bind list; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`). Every entry still gets its `:ro` bind, nested mounts included |

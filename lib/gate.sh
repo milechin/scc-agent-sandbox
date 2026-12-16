@@ -96,7 +96,7 @@ while IFS= read -r _xp; do
 done < "$SBX_OUTDIR/probes/_masked.list"
 t masks "$_xn"
 t_viaproc
-# Nested mounts get their own :ro bind (jail.sh section 2), because ro on a parent does
+# Nested mounts get their own :ro bind (lib/jail.sh section 2), because ro on a parent does
 # not propagate into a filesystem mounted inside it. Asserted by a WRITE, and specifically
 # by the error: "Permission denied" is what the hole looked like before the fix, when
 # /restricted/project was mounted rw inside and only POSIX permissions turned the probe
@@ -148,7 +148,7 @@ sandbox_verify() {
   # WORK lives INSIDE OUT, exactly as a real run defaults it. As a sibling it sits under
   # the masked harness with only OUT restored, so the workspace comes back read-only --
   # which the gate correctly failed on when the layout was first aligned.
-  mkdir -p "$WORK" "$OUT/workdir" "$OUT/home" "$OUT/homedir" "$OUT/probes" || return 1
+  mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" "$OUT/probes" || return 1
   _G_EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || return 1
   trap 'rm -rf "$_G_EMPTY" "$_G_ROOT"' EXIT
 
@@ -232,7 +232,7 @@ sandbox_verify() {
     printf '  note  %-46s %s path(s)\n' "requested mask absent, NOT applied" "${#SANDBOX_MASK_SKIPPED[@]}"
     for n in "${SANDBOX_MASK_SKIPPED[@]}"; do printf '          %s\n' "$n"; done
   fi
-  # A failure, unlike an absent path: the mask would silently do nothing (jail.sh).
+  # A failure, unlike an absent path: the mask would silently do nothing (lib/jail.sh).
   for n in "${SANDBOX_MASK_SAMEDST[@]:-}"; do
     [ -n "$n" ] || continue
     printf '  FAIL  %-46s %s\n' "mask is a site dir, cannot hide it" "$n (omit it from SANDBOX_RO_DIRS)"

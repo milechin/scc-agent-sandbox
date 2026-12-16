@@ -276,10 +276,10 @@ build_sandbox_args() {
   # ---- 5. scratch -------------------------------------------------------------
   [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] && SANDBOX_ARGS+=( --bind "$TMPDIR:$TMPDIR" )
 
-  # ---- 6. agent runtime + capture --------------------------------------------
-  # Set by the caller: what to bind so the agent binary exists inside, and where its
-  # state should land so it survives the container. Both optional -- an agent that
-  # needs neither still works.
+  # ---- 6. agent runtime --------------------------------------------------
+  # Set by the caller: what to bind so the agent binary exists inside. Optional -- an
+  # agent that needs nothing extra still works. Its state needs no plumbing: it lands
+  # in $out/homedir because that is $HOME.
   if [ -n "${SANDBOX_AGENT_DIR:-}" ] && [ -d "$SANDBOX_AGENT_DIR" ]; then
     SANDBOX_ARGS+=( --bind "$SANDBOX_AGENT_DIR:$SANDBOX_AGENT_DIR:ro" )
     # Binding the agent in is not enough to make it runnable: `-e` gives the container
@@ -288,10 +288,6 @@ build_sandbox_args() {
     [ -d "$SANDBOX_AGENT_DIR/bin" ] && \
       SANDBOX_ENV+=( "SINGULARITYENV_PREPEND_PATH=$SANDBOX_AGENT_DIR/bin" )
   fi
-  # Optional: only needed when an agent's state dir is NOT under $HOME. State that
-  # does live under $HOME already persists, because $HOME is now $out/homedir.
-  [ -n "${SANDBOX_CAPTURE_AT:-}" ] && [ -d "$out/home" ] && \
-    SANDBOX_ARGS+=( --bind "$out/home:$SANDBOX_CAPTURE_AT" )
 
   # Extra read-only binds, "src:dst" per entry, applied AFTER the private home so they
   # can land inside it. The reason this exists: an agent's instructions usually live in

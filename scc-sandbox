@@ -111,7 +111,7 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 # cases, so a cwd outside the site bind list still works.
 OUT=${OUT:-$PWD/results/${NAME:-run}-$STAMP}
 WORK=${WORK:-$OUT/work}
-mkdir -p "$WORK" "$OUT/workdir" "$OUT/home" "$OUT/homedir" || exit 1
+mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" || exit 1
 # Mask source: mode 755 and OUTSIDE the harness tree -- see lib/jail.sh for why.
 EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || exit 1
 
@@ -210,7 +210,6 @@ if [ "$SHELL_MODE" = 1 ]; then
     echo "   masked     ${#SANDBOX_MASKED[@]} path(s)"
     echo "   workspace  $WORK            <- the only writable path"
     echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
-    [ -n "${SANDBOX_CAPTURE_AT:-}" ] && echo "   capture    $OUT/home <- bound at $SANDBOX_CAPTURE_AT"
     echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the jail")"
     echo "   read-only  /share, /usr/local, and the rest of the site bind list"
     [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && echo "   agent dirs ${SANDBOX_AUTOBOUND[*]} <- found in $PWD, mounted under \$HOME"
@@ -238,5 +237,4 @@ echo "== run complete (rc=$rc)"
 echo "   results: $OUT"
 [ "$SHELL_MODE" = 1 ] || echo "   stdout:  $OUT/agent.stdout"
 echo "   state:   $OUT/homedir  (\$HOME inside the container)"
-[ -n "${SANDBOX_CAPTURE_AT:-}" ] && echo "   capture: $OUT/home  (bound at $SANDBOX_CAPTURE_AT)"
 exit $rc
