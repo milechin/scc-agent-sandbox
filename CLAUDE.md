@@ -9,8 +9,8 @@ A general Singularity sandbox for running experimental or untrusted work on the 
 `workloads/software-test/`, evaluates **software-install agents**: run an agent against a
 real package tree with one version hidden and see what it does.
 
-`README.md` documents the core's behaviour and every gotcha, all measured rather than
-assumed; `workloads/software-test/README.md` documents the workload. This file carries
+`README.md` is the short guide; `docs/how-it-works.md` (every gotcha, all measured rather than
+assumed), `docs/agent-settings.md` and `docs/claude-code.md` hold the long form; `workloads/software-test/README.md` documents the workload. This file carries
 what they do not: how to work on it, what is still open, and what was tried and rejected.
 
 ## Origin

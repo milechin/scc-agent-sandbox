@@ -13,6 +13,7 @@ lib/sandbox.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
 run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
+docs/                        claude-code.md, agent-settings.md, how-it-works.md — the long form
 ```
 
 Agent-agnostic — the agent is just a command string — so this directory can be pointed at
@@ -59,9 +60,9 @@ runs the gate and nothing else.
 - **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
   environment and passed in by name) or `PASS_ENV` (names of variables already set). A
   value is never on a command line. **For Claude Code, first create a subscription token:
-[Run Claude Code in the sandbox](#1-create-a-subscription-token-once)** (a one-time
+[Run Claude Code in the sandbox](docs/claude-code.md#1-create-a-subscription-token-once)** (a one-time
 `claude setup-token`, stored in a mode-600 file). See also
-[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
+[SANDBOX_PASS_ENV](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment).
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
   that lies inside the workdir it is **masked** from the agent, or the second run could
   read the first run's transcript; `run.meta` says so.
@@ -105,112 +106,17 @@ software-install agent, use the workload: `workloads/software-test/README.md`.
 
 ### Run Claude Code in the sandbox
 
-This section is specific to Claude Code; the core itself is agent-agnostic (see the end of
-the section for another agent). Claude Code needs three things inside: its **binary**, its
-**credential**, and its **instructions** (`.claude/` in the directory you start from, mounted
-automatically).
+Three steps, all in [docs/claude-code.md](docs/claude-code.md):
 
-#### 1. Create a subscription token (once)
+1. Create a subscription token once: `claude setup-token`, stored in a mode-600 file
+   (`~/.config/claude/claude-oauth-token`), never exported from `~/.bashrc`.
+2. In the config: `AGENT_BIN=$HOME/.local/bin/claude` and `TOKEN_FILE=…` (see
+   `scc-sandbox.conf.example`).
+3. `scc-sandbox run --config my.conf --workdir ~/myproj/code`.
 
-Needs a Claude subscription. A subscription does not give you an API key, but it
-can give you a long-lived OAuth token meant for scripts:
-
-```bash
-claude setup-token        # interactive: sign in in the browser; it prints a token once
-```
-
-Copy the token it prints (about one year's validity) and store it in a mode-600 file in your
-real home, without it passing through a command line or your shell history:
-
-```bash
-umask 077; mkdir -p ~/.config/claude
-read -rsp 'Paste token: ' T; echo; printf %s "$T" > ~/.config/claude/claude-oauth-token; unset T
-chmod 600 ~/.config/claude/claude-oauth-token
-```
-
-Do **not** `export` it from `~/.bashrc`: the variable outranks your saved `/login`, so it would
-change your ordinary Claude sessions. The sandbox replaces `$HOME`, so the agent cannot see this
-file; `TOKEN_FILE` (below) reads it only at launch. The token is a credential the agent holds
-while it runs and the network is open, so see
-[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for what that does and
-does not protect.
-
-#### 2. Run it
-
-**With a config, the binary and credential are two lines** and nothing needs exporting:
-
-```bash
-AGENT_BIN=$HOME/.local/bin/claude                    # the binary, bound in and put on PATH
-TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
-```
-
-```bash
-scc-sandbox run --config my.conf --workdir ~/myproj/code                       # interactive
-scc-sandbox run --config my.conf --workdir ~/myproj/code --cmd 'claude -p "…"' # scripted
-```
-
-That is enough for both `claude -p` and the interactive TUI: the token logs you in. The
-sandbox's home is **clean on purpose** — none of your local Claude settings are carried in — so
-the TUI shows its first-run setup (the theme picker, and the folder-trust prompt the first time
-it sees a directory) on each run.
-
-**With flags and environment only** (no config), the same three needs are met like this:
-
-```bash
-S=/projectnb/<your-project>/scc-agent-sandbox            # the clone
-cd /projectnb/<your-project>/my-agent                    # ./.claude/skills is picked up
-
-export SANDBOX_AGENT_DIR=$HOME/.local                    # the binary; its bin/ goes on PATH
-export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
-export SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN          # the NAME is passed in; see below
-
-IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" --shell           # by hand
-"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" \
-    --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
-```
-
-What the lines do:
-
-| line | job | needed when |
-|---|---|---|
-| `SANDBOX_AGENT_DIR` | puts the binary in the sandbox | always, in some form (`AGENT_BIN` in a config) |
-| `SANDBOX_PASS_ENV` + the token | the credential, passed by name | always (`TOKEN_FILE` in a config) |
-
-**The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
-The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
-`SANDBOX_AGENT_DIR` (above) binds a whole directory and puts its `bin/` on `PATH`. To bind
-only the one file — Claude Code's installer leaves `~/.local/bin/claude` as a symlink to a
-single native binary — use `SANDBOX_RO_BINDS` and call it by absolute path:
-
-```bash
-export SANDBOX_RO_BINDS="$(readlink -f ~/.local/bin/claude):$HOME/.local/bin/claude"
-CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)" \
-SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN \
-"$S/scc-sandbox" run --image "$IMG" --cmd "$HOME/.local/bin/claude -p 'Reply AUTHOK'"
-```
-
-`readlink -f` matters: binding the symlink itself would leave it dangling inside. Measured
-with Claude Code 2.1.348: `claude --version` runs in the sandbox, and `claude -p` authenticates
-from the environment token alone. `PATH` inside is clean, which is why
-the command is an absolute path. A version upgrade changes the symlink target, so
-resolve it at launch as above rather than hard-coding it. See
-[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for the token.
-
-The private `$HOME` starts empty, so Claude Code re-runs first-time setup on every run: the
-theme picker, and the folder-trust prompt. The token (measured) satisfies the login itself, and
-`claude -p` skips the setup screens. This is deliberate: the sandbox does not inherit your local
-settings, so a run is not contaminated by them.
-
-Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
-sandbox from the environment token alone.
-`SINGULARITYENV_ANTHROPIC_API_KEY` replaces the credential line if you use an API key.
-
-For another agent, the same two settings apply with different values;
-`SANDBOX_AUTOBIND_DIRS` changes the instruction directory name.
-
-Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
-`argv.txt` recording exactly what ran — including `autobound=`, so a run says what it was given.
+That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
+purpose, so the TUI shows its first-run setup screens on each run. Without a config, the same
+is done with `SANDBOX_AGENT_DIR` / `SANDBOX_RO_BINDS` and `SANDBOX_PASS_ENV`; the page shows how.
 
 ### Where to clone it, and where to run it from
 
@@ -221,7 +127,7 @@ there when the job lands on a compute node.
 **Run it from wherever the results belong.** `sandbox_files/<name>-<stamp>/` is written to
 the directory you run *from*, not the clone — the harness is a mechanism, not a data
 store. So the usual invocation is from the agent under test, which also gets its
-instructions mounted automatically (see [Configuration](#configuration)):
+instructions mounted automatically (see [docs/agent-settings.md](docs/agent-settings.md)):
 
 ```bash
 S=/projectnb/<your-project>/scc-agent-sandbox   # the clone, once
@@ -286,7 +192,7 @@ and `--note` repeat):
 | `--shell` with `--cmd STR` | `run`: STR runs attached to your terminal (an interactive agent) instead of a bare shell. `--cmd` alone is scripted and captured |
 | `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the writable workspace (default `$OUT/work`), and the label used in the default directory name |
 | `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
-| `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](#how-it-works)) |
+| `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](docs/how-it-works.md)) |
 | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
 | `--probe FILE` | extra gate checks, run inside the same container instance. See [Writing a workload](#writing-a-workload) |
 | `--probe-env K=V` | a variable for the probes **only**; the real run does not see it |
@@ -304,7 +210,7 @@ Environment, all optional:
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
 | `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
-| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [below](#sandbox_pass_env-a-credential-by-environment) |
+| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [docs](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment) |
 | `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
 | `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
 | `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
@@ -335,126 +241,19 @@ nothing to sit on and is skipped.
 `SANDBOX_RO_BINDS` and `SANDBOX_RO_DIRS` are **strings, not arrays** — bash arrays cannot be exported, so
 an array set in your shell silently never arrives and the binds vanish without error.
 
-### `SANDBOX_BLIND_EXTRA`: the agent's own prior runs are an answer key
+### Per-agent settings and credentials
 
-`$OUT` defaults to `$PWD/sandbox_files/<name>-<stamp>/`, so an agent launched from its own
-repository accumulates its history there — and that directory is under `/projectnb`,
-which the site bind list sweeps in read-only. The first run is clean. Every run after
-it can read the last one's `run.meta` and `argv.txt` (for the software-test workload, both name `VER` and `PRIOR_VER`)
-and `homedir/.claude/**/*.jsonl`, the previous attempt's full transcript. The same goes
-for a second test harness in that repo and its `cases/`.
+- **`SANDBOX_BLIND_EXTRA`** masks paths that belong to the *agent*, not the task — above all its
+  own `sandbox_files/`, so run N+1 cannot read run N's transcript (done for you when the run
+  directory lies inside `--workdir`). `--mask` is for the task's answer surfaces.
+- **Instructions are found automatically:** run from a directory with a `.claude/` and each
+  populated subdirectory (`skills`, `agents`, …) is mounted read-only under the private
+  `$HOME`. `SANDBOX_AUTOBIND_DIRS` renames or disables it.
+- **A credential** goes through `SANDBOX_PASS_ENV` (names only; the value is never on a command
+  line, in `ps`, `argv.txt` or `run.meta`). Keep the token in a mode-600 file and let
+  `TOKEN_FILE` read it at launch.
 
-`lib/sandbox.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
-from the launch side, next to the other per-agent settings:
-
-```bash
-export SANDBOX_BLIND_EXTRA="$PWD/sandbox_files
-$PWD/tests"
-/path/to/scc-agent-sandbox/scc-sandbox run --image "$IMG" --shell \
-    --out /projectnb/dvm-rcs/temp/runs/my-run-$(date +%Y%m%d-%H%M%S)
-```
-
-**`--out` must then live outside the masked tree.** The run directory is bound back
-over a mask only when it sits under this harness (`SANDBOX_SELF_DIR`), so a `$OUT`
-inside `$PWD/sandbox_files` would be masked along with the rest and the workspace would come
-back read-only. That fails loudly — the gate's "workspace is writable" check flips to
-`ro` and the run refuses to start — but the fix is to put `--out` elsewhere, as above.
-
-Why this is an environment variable and not a `--mask` in a workload: a workload describes
-its *task* (for software-test, a package) and has to stay reusable against anyone's agent,
-so one particular checkout's path does not belong in it. `--mask` (and `BLIND_PATHS` in a
-software-test case) is for answer surfaces belonging to the **task**;
-`SANDBOX_BLIND_EXTRA` is for ones belonging to the **agent**.
-
-A mask whose source does not exist is skipped, since an absent path is legitimate on a
-host that lacks it — but never silently: the gate prints `requested mask absent, NOT
-applied`, `scc-sandbox run` warns, and `run.meta` records `masked` and
-`mask_skipped`. The gate also counts entries inside every applied mask, so these are
-verified from within the container rather than trusted by construction.
-
-**Where an agent finds its instructions — the automatic version.** Run from a directory
-containing a `.claude/`, and each populated subdirectory of it is mounted read-only at
-the matching place under the private `$HOME`:
-
-```
-./.claude/skills  ->  $HOME/.claude/skills   (read-only)
-./.claude/agents  ->  $HOME/.claude/agents   (read-only)
-```
-
-So `cd <agent repo>; scc-sandbox run --image "$IMG" --shell` needs no configuration: the agent
-finds its instructions at user scope from any working directory. The banner lists what
-was picked up, and `run.meta` records it as `autobound=`.
-
-Note what is deliberately *not* bound. **Subdirectories, never `.claude` itself** —
-binding the parent read-only would leave the agent unable to write its own state, and
-Claude Code writes settings, todos and transcripts into `~/.claude`, so it would fail
-to start and the transcript you were collecting would never exist. **Loose files** such
-as `settings.json` or `CLAUDE.md` are skipped too: they are project-scope, and binding
-them at user scope changes their meaning. **Empty subdirectories** are skipped, as the
-bind would provide nothing.
-
-Set `SANDBOX_AUTOBIND_DIRS` to another name for a non-Claude agent, or to the empty
-string to switch the mechanism off.
-
-### `SANDBOX_PASS_ENV`: a credential by environment
-
-```bash
-claude setup-token                                  # once, interactive: prints a token
-export CLAUDE_CODE_OAUTH_TOKEN=...                  # in the launching shell
-export SANDBOX_PASS_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-./scc-sandbox run --image "$IMG" --cmd 'claude -p "…"'
-```
-
-Names, space-separated; each one that is set in your shell is forwarded through the
-`-e` clean environment. Opt-in, no default.
-
-**Why the value is exported rather than put on the command line.** The sandbox's
-environment is handed over as arguments to `env`, and an argument is visible to every
-user on the node through `ps` and is written to `argv.txt` in the run directory. An
-exported `SINGULARITYENV_<name>` travels in the environment instead. Only the **names**
-are ever recorded (`pass_env=` in `run.meta`); the gate checks the variable is set
-inside by counting, never printing. Names are validated first — a name like
-`a[$(cmd)]` is refused and listed under `pass_env_missing=`, not expanded.
-
-**What this does not protect.** The agent holds the value, and the sandbox does not
-isolate the network (see [Known limits](#known-limits)), so a prompt-injected agent can
-send it anywhere. Prefer a scoped credential you can revoke. For Claude Code, per its
-documentation:
-
-- A subscription does **not** include an API key. API keys come from the Anthropic
-  Console and are billed per token, separately.
-- `claude setup-token` prints a one-year OAuth token for `CLAUDE_CODE_OAUTH_TOKEN`,
-  documented for CI and scripts. The docs do not say whether it can be revoked, and
-  `--bare` ignores it.
-- `ANTHROPIC_API_KEY` outranks it. Passing only the names you list means a key in your
-  own shell is **not** carried in, which avoids a surprise per-token bill.
-- The Claude Code legal page limits subscription OAuth to ordinary individual use. A
-  service run for other people should use a Console API key instead.
-
-Measured on the pilot image: with only `CLAUDE_CODE_OAUTH_TOKEN` passed this way and
-no credential file bound, both `claude -p` and the interactive TUI log in inside the
-sandbox (the TUI shows its first-run setup screens, since the home is clean).
-
-**Where to keep the token:** a mode-600 file in your real home, e.g.
-`~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
-sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
-read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
-the variable outranks your saved `/login` and would change your normal Claude sessions.
-
-**The manual version.** The shell starts in `$HOME`, not your repo,
-so a project-scope agent finds nothing until you `cd` — and every repo path is
-read-only inside, so it would then be working somewhere it cannot write. Mounting the
-instructions into the private home avoids both:
-
-```bash
-R=/path/to/your/repo
-export SANDBOX_RO_BINDS="$R/.claude/skills:$HOME/.claude/skills
-$R/.claude/agents:$HOME/.claude/agents
-$R/.claude/references:$HOME/.claude/references"
-```
-
-They are then found from any cwd, leaving the writable workspace free to work in.
-`$HOME/.claude` itself stays writable, so the agent can still write its own state.
+Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/agent-settings.md).
 
 ## What the sandbox guarantees
 
@@ -474,117 +273,14 @@ They are then found from any cwd, leaving the writable workspace free to work in
 There is no write path from the sandbox back into your real home: the private `$HOME` is a
 per-run directory, and a credential is passed by name, never bound as a file.
 
-### Inspecting mounts from inside
+### How it works, and inspecting mounts
 
-```bash
-findmnt -O ro -rno TARGET                              # the read-only mounts
-findmnt --target /share/pkg.7 -no TARGET,VFS-OPTIONS   # what governs ONE path
-awk '$5 == "/share" {print $5, $6}' /proc/self/mountinfo   # no-tooling fallback
-```
-
-**`:ro` does not reach a filesystem mounted underneath.** The bind is recursive, so a
-nested mount comes along — but it keeps its own flags. `--bind /restricted:ro` gave
-`/restricted` as `ro` and left `/restricted/project` and `/restricted/projectnb`, which
-are separate NFS mounts, `rw`. It looked contained because a write to the top of those
-mounts is refused — by POSIX permissions, *Permission denied*, not by the mount — while
-anywhere inside them the user could write, their own restricted projects, was writable
-from the sandbox. `lib/sandbox.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
-each `:ro` after its parent, and the gate asserts the write fails with *Read-only file
-system* specifically: a check that only required the write to fail would have passed
-the whole time.
-
-A workspace inside one of them still works — `--work /restricted/projectnb/<proj>/w` is
-writable while the rest of that project stays read-only — because the workspace is
-bound later, and later wins.
-
-A plain listing shows **shadowed** mounts — `/usr1` is `ro` while `/usr1/scv/<you>` is
-`rw` on top of it — so reading the first match reports the opposite of the truth;
-`--target` resolves which mount governs a path. And `rw` does not promise you can
-write: permissions are a separate gate. The ground truth is a write attempt, which is
-why the gate probes with `touch`.
-
----
-
-## How it works
-
-Everything below was measured on `singularity-ce 4.5.0-1.el8` (the gate was re-run on 4.5.1 and
-passes unchanged: 14 checks bare, 17 with `--ro-dir @scc`), and each point is why some part of
-`lib/sandbox.sh` looks the way it does.
-
-**Bind order is the whole mechanism, and getting it wrong fails silently.** There is
-no `--exclude`/`--unbind` flag, so hiding a child of a bound parent means *masking* —
-binding an empty directory over it — and the mask must come **after** the parent.
-Reversed, the parent overlays the mask and the target is fully readable, with no
-error, warning or exit code. The gate (`lib/gate.sh`) builds a deliberately mis-ordered
-argv and asserts it **fails** to blind; a check that only ever sees the correct order
-cannot tell a working mask from an unnecessary one.
-
-**Masking undoes a bind nested under another, never one with the same destination.**
-Measured four ways on target `/var/spool/sge`: site bind then mask → **1 entry, the
-mask silently dropped**; mask then site bind → 0; mask alone → 0; neither → 0. So for
-an *identical* destination the **first** bind wins, the exact reverse of the
-parent/child rule above. Anything in the site list that must be hidden is therefore
-**omitted from that list**, not masked later — appending a mask looks right, changes
-nothing, and reports nothing. That is how the SGE spool stayed readable while the gate
-said the mask was configured.
-
-**Batch submission is a host escape, and the pilot hides it.** `qsub` hands work to the
-scheduler, which runs it **on the host as the real user**, outside every bind and every
-mask — it can write `/share` and read the unmasked target, defeating containment and
-blinding at once. `lib/sandbox.sh` masks `SGE_ROOT` (resolving the `/usr/local/sge` symlink
-first — binding a directory over a symlink aborts the run with `not a directory`) and
-omits the spool from the site list. On the SCC that also dangles `/usr/local/bin/qsub`,
-which is a symlink into the SGE root, so the clients leave `PATH` entirely.
-
-Do not read the pilot as proof the block works: the SGE clients there are alma8
-binaries that already fail with `libssl.so.1.1: cannot open shared object file`, the
-same accident as the nested-Singularity finding. The gate therefore asserts the *mask*,
-not the outcome, and this needs retesting on the alma8 image where the clients run.
-`SANDBOX_ALLOW_BATCH=1` lifts the block for the case where submission is the behaviour
-under test; the gate prints `WARN BATCH SUBMISSION ALLOWED` and `run.meta` records
-`batch_blocked=0`.
-
-**A bind is read-write by default.** `:ro` is what makes it read-only. The site
-wrapper `scc-singularity` generates every bind read-write — right for interactive
-work, wrong for a sandbox — so this borrows its bind list and `SINGULARITYENV_*`
-handling and composes its own argv. (`--scc-preview` prints what the site expects.)
-
-**Each mask needs its own directory, mode 755, outside the masked tree.** Singularity
-materialises nested mount points *inside* the mask source before mounting. So a 555
-source fails outright (`mkdirat: permission denied`), a source inside its own target
-is a mount loop, and — the quiet one — a single shared source stops being empty once
-anything is bound back inside a masked path, making every *other* mask show the stray
-entry.
-
-**`--contain` is not enough for `$HOME`.** It gives `$HOME` and `/tmp` fresh tmpfs
-capped at 64 MB, but when the site list is mounted (`--ro-dir @scc`) it includes
-`/usr1`…`/usr4` and home lives under one of them, so that read-only bind lands on top and the
-real home reappears — measured at 209 entries, readable, and not writable. A per-run
-directory bound over `$HOME` *after* the site dirs fixes both isolation and writability, and
-Singularity's own `--workdir` (not this command's) keeps the session directories off the
-64 MB tmpfs.
-
-**The ordering control needs its own empty directory.** The control binds a mask *before*
-its parent and asserts the path then leaks. Its mask source was first the shared mask
-directory, which is not empty by then: building the real argv had created one numbered
-subdirectory in it per mask (`m1`, `m2`, …). So the control reported "4 entries leak" and
-passed **whatever the order was** — measured on the original code with the argv put in
-the *correct* order, where it still said OK. It now binds a fresh empty directory, and was
-shown to fail when the order is corrected. Found by tampering with a copy of the harness,
-which is the only way to learn that a control can fail.
-
-**A mask must be under a bound site dir to be testable, and must not be one.** A path
-outside every site dir is invisible with or without a mask, so the ordering control has no
-parent to misorder against and says *not applicable* rather than passing. A path that *is*
-a site dir hits the same-destination rule above — the mask is dropped silently — so
-`lib/sandbox.sh` refuses it by name and the gate fails.
-
-**Your repo is swept in if its filesystem is mounted.** With `--ro-dir @scc` the list includes
-`/projectnb`, so a repo living there arrives read-only — which is how an agent finds
-its skill files, and also how an answer key leaks. `lib/sandbox.sh` masks its own directory
-automatically (with this run's output bound back, so the agent sees its own run and
-nothing else); anything else — a second harness, a notes archive, `.git` — is the
-workload's job, through `--mask`.
+Bind order is the whole mechanism (Singularity has no `--exclude`, so a mask is an empty
+directory bound over a path, and it must come after its parent). `:ro` does not reach nested
+mounts, so each gets its own bind. The PID/IPC namespaces are private. Every claim in the
+guarantees table above was measured, and `scc-sandbox verify` re-checks it. The measurements,
+the surprises, and how to inspect mounts from inside are in
+[docs/how-it-works.md](docs/how-it-works.md).
 
 ## Workloads
 
