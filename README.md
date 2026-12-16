@@ -1,6 +1,6 @@
 # scc-sandbox
 
-A Singularity jail for running experimental or untrusted work on the BU SCC, and the
+A Singularity sandbox for running experimental or untrusted work on the BU SCC, and the
 **workloads** that use it. The core gives you read-only site directories on request, a private
 `$HOME`, one writable workspace, masks that hide paths, a private PID namespace, batch
 submission blocked, and a **gate** that proves all of it before anything runs. A workload
@@ -9,7 +9,7 @@ decides what to run and what to hide.
 ```
 scc-sandbox                  the command: `verify` and `run`, from flags or a --config FILE
 scc-sandbox.conf.example     a commented project config to copy; install.sh puts the command on PATH
-lib/jail.sh  lib/gate.sh     the jail argv, and the gate that proves it
+lib/jail.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
 run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
@@ -47,15 +47,15 @@ runs the gate and nothing else.
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
-- **Only the essentials are mounted.** The jail has the image, your workdir (writable), your
+- **Only the essentials are mounted.** The sandbox has the image, your workdir (writable), your
   private `$HOME` and `$TMPDIR`. The site's shared filesystems (`/share`, `/project*`,
   `/restricted`, `/net`, `/usr/local` ...) are **not** there unless the config lists them in
   `RO_DIRS` (or you pass `--ro-dir`); each is then bound read-only. `@scc` stands for the
   SCC's whole standard list, which `scc-sandbox.conf.example` shows commented out.
 - **Precedence:** flags, then config, then environment, then defaults. Relative paths in the
   config are relative to the config's directory; on the command line, to where you are.
-- **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the jail's `PATH`,
-  because the jail replaces your real `$HOME` (see below for why this matters).
+- **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the sandbox's `PATH`,
+  because the sandbox replaces your real `$HOME` (see below for why this matters).
 - **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
   environment and passed in by name) or `PASS_ENV` (names of variables already set). A
   value is never on a command line. See [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
@@ -78,7 +78,7 @@ git clone git@github.com:milechin/scc-agent-sandbox.git
 cd scc-agent-sandbox
 
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-./scc-sandbox verify --image "$IMG"                          # prove the jail
+./scc-sandbox verify --image "$IMG"                          # prove the sandbox
 ./scc-sandbox run    --image "$IMG" --shell                  # a shell inside it
 ./scc-sandbox run    --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
 ```
@@ -99,7 +99,7 @@ A shell banner names the paths:
 Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
 software-install agent, use the workload: `workloads/software-test/README.md`.
 
-### Run Claude Code in the jail
+### Run Claude Code in the sandbox
 
 This section is specific to Claude Code; the core itself is agent-agnostic (see the end of
 the section for another agent). Claude Code needs three things inside: its **binary**, its
@@ -125,7 +125,7 @@ chmod 600 ~/.config/claude/claude-oauth-token
 ```
 
 Do **not** `export` it from `~/.bashrc`: the variable outranks your saved `/login`, so it would
-change your ordinary Claude sessions. The jail replaces `$HOME`, so the agent cannot see this
+change your ordinary Claude sessions. The sandbox replaces `$HOME`, so the agent cannot see this
 file; `TOKEN_FILE` (below) reads it only at launch. The token is a credential the agent holds
 while it runs and the network is open, so see
 [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for what that does and
@@ -172,12 +172,12 @@ Which of those three lines you need depends on the job:
 
 | line | job | needed when |
 |---|---|---|
-| `SANDBOX_AGENT_DIR` | puts the binary in the jail | always, in some form (`AGENT_BIN` in a config) |
+| `SANDBOX_AGENT_DIR` | puts the binary in the sandbox | always, in some form (`AGENT_BIN` in a config) |
 | `SANDBOX_HOME_FILES` | binds your login credential file | only if you do not use a token (`TOKEN_FILE` / `SANDBOX_PASS_ENV` replace it) |
 | `SANDBOX_HOME_COPIES` | copies in the setup seed | only for the interactive TUI; `claude -p` skips onboarding |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
-The jail replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
+The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
 `SANDBOX_AGENT_DIR` (above) binds a whole directory and puts its `bin/` on `PATH`. To bind
 only the one file — Claude Code's installer leaves `~/.local/bin/claude` as a symlink to a
 single native binary — use `SANDBOX_RO_BINDS` and call it by absolute path:
@@ -190,7 +190,7 @@ SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN \
 ```
 
 `readlink -f` matters: binding the symlink itself would leave it dangling inside. Measured
-with Claude Code 2.1.348: `claude --version` runs in the jail, and `claude -p` authenticates
+with Claude Code 2.1.348: `claude --version` runs in the sandbox, and `claude -p` authenticates
 from the environment token alone (`home_files=none`). `PATH` inside is clean, which is why
 the command is an absolute path. A version upgrade changes the symlink target, so
 resolve it at launch as above rather than hard-coding it. See
@@ -308,7 +308,7 @@ and `--note` repeat):
 | `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the one writable path (default `$OUT/work`), and the label used in the default directory name |
 | `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
 | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](#how-it-works)) |
-| `--setenv K=V` | a **non-secret** variable for the jail. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
+| `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
 | `--probe FILE` | extra gate checks, run inside the same container instance. See [Writing a workload](#writing-a-workload) |
 | `--probe-env K=V` | a variable for the probes **only**; the real run does not see it |
 | `--meta K=V`, `--note TEXT` | an extra `run.meta` line; an extra line in the gate header and the shell banner |
@@ -400,7 +400,7 @@ string to switch the mechanism off.
 
 Individual files placed in the private home, one `src:dst` per line, `dst` relative to
 `$HOME`. The case it exists for is a **credential** — see
-[Run Claude Code in the jail](#run-claude-code-in-the-jail) for the Claude Code
+[Run Claude Code in the sandbox](#run-claude-code-in-the-sandbox) for the Claude Code
 recipe. Opt-in with no default: nothing that moves a credential should happen because
 someone ran from a particular directory. `run.meta` records the *paths* placed this way
 as `home_files=`, never their contents.
@@ -434,7 +434,7 @@ export SANDBOX_PASS_ENV="CLAUDE_CODE_OAUTH_TOKEN"
 Names, space-separated; each one that is set in your shell is forwarded through the
 `-e` clean environment. Opt-in, no default.
 
-**Why the value is exported rather than put on the command line.** The jail's
+**Why the value is exported rather than put on the command line.** The sandbox's
 environment is handed over as arguments to `env`, and an argument is visible to every
 user on the node through `ps` and is written to `argv.txt` in the run directory. An
 exported `SINGULARITYENV_<name>` travels in the environment instead. Only the **names**
@@ -442,7 +442,7 @@ are ever recorded (`pass_env=` in `run.meta`); the gate checks the variable is s
 inside by counting, never printing. Names are validated first — a name like
 `a[$(cmd)]` is refused and listed under `pass_env_missing=`, not expanded.
 
-**What this does not protect.** The agent holds the value, and the jail does not
+**What this does not protect.** The agent holds the value, and the sandbox does not
 isolate the network (see [Known limits](#known-limits)), so a prompt-injected agent can
 send it anywhere. Prefer a scoped credential you can revoke. For Claude Code, per its
 documentation:
@@ -459,12 +459,12 @@ documentation:
 
 Measured on the pilot image: with only `CLAUDE_CODE_OAUTH_TOKEN` passed this way and
 nothing in `SANDBOX_HOME_FILES` (`home_files=none`), `claude -p` authenticates inside
-the jail. Interactive mode was not tested with this variable.
+the sandbox. Interactive mode was not tested with this variable.
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
 `~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
-jail replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
-read-only into the jail when you mount it), not in the repo, and not exported from `~/.bashrc`, because
+sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
+read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.
 
 **The manual version.** The shell starts in `$HOME`, not your repo,
@@ -482,7 +482,7 @@ $R/.claude/references:$HOME/.claude/references"
 They are then found from any cwd, leaving the writable workspace free to work in.
 `$HOME/.claude` itself stays writable, so the agent can still write its own state.
 
-## What the jail guarantees
+## What the sandbox guarantees
 
 | | |
 |---|---|
@@ -515,7 +515,7 @@ nested mount comes along — but it keeps its own flags. `--bind /restricted:ro`
 are separate NFS mounts, `rw`. It looked contained because a write to the top of those
 mounts is refused — by POSIX permissions, *Permission denied*, not by the mount — while
 anywhere inside them the user could write, their own restricted projects, was writable
-from the jail. `lib/jail.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
+from the sandbox. `lib/jail.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
 each `:ro` after its parent, and the gate asserts the write fails with *Read-only file
 system* specifically: a check that only required the write to fail would have passed
 the whole time.
@@ -573,7 +573,7 @@ under test; the gate prints `WARN BATCH SUBMISSION ALLOWED` and `run.meta` recor
 
 **A bind is read-write by default.** `:ro` is what makes it read-only. The site
 wrapper `scc-singularity` generates every bind read-write — right for interactive
-work, wrong for a jail — so this borrows its bind list and `SINGULARITYENV_*`
+work, wrong for a sandbox — so this borrows its bind list and `SINGULARITYENV_*`
 handling and composes its own argv. (`--scc-preview` prints what the site expects.)
 
 **Each mask needs its own directory, mode 755, outside the masked tree.** Singularity
@@ -632,7 +632,7 @@ workload's job, through `--mask`.
 
 ## Known limits
 
-- **The network is open.** The jail shares the host network, so anything the agent can
+- **The network is open.** The sandbox shares the host network, so anything the agent can
   read, including a credential passed in, can be sent to any host. Measured: an
   unprivileged `singularity exec --net --network none` **does work** here (only `lo`
   inside; the bridged `--net` is refused), so isolation is possible. It is **not
@@ -648,7 +648,7 @@ workload's job, through `--mask`.
   shared compute node does not offer. No syscall filter is applied (`Seccomp: 0`); one
   is possible with `--security seccomp:<profile>` but has not been measured here.
 - **The process cap is only a ceiling on a runaway fork loop.** It was measured to
-  reach the jail, not exercised under load. It counts every task you own on the node,
+  reach the sandbox, not exercised under load. It counts every task you own on the node,
   so a node busy with your other work leaves less room.
 
 - **Container-in-container is unresolved.** Nested Singularity fails in the pilot with
@@ -658,7 +658,7 @@ workload's job, through `--mask`.
 - **The batch block is asserted, not demonstrated.** The SGE clients cannot load their
   libraries on the CentOS 7 pilot, so the gate can only show `SGE_ROOT` and the spool
   are empty, never that a live `qsub` is refused. Retest on alma8.
-- **The pilot image is CentOS 7.** Good for exercising the jail and `pkg.7` installs;
+- **The pilot image is CentOS 7.** Good for exercising the sandbox and `pkg.7` installs;
   alma8 work needs the alma8 image. An agent whose references describe alma8 and
   `/share/pkg.8` will disagree with what it sees inside.
 

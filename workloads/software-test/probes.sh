@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 #
-# probes.sh — the software-install checks, sourced INSIDE the jail by the core gate
+# probes.sh — the software-install checks, sourced INSIDE the sandbox by the core gate
 # (lib/gate.sh), in the same container instance as the core's own probes.
 #
 # The values arrive as environment variables from software-test.sh's --probe-env, which

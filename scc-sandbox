@@ -1,10 +1,10 @@
 #!/bin/bash
-# scc-sandbox — run an agent or any untrusted work in a verified Singularity jail on the SCC.
+# scc-sandbox — run an agent or any untrusted work in a verified Singularity sandbox on the SCC.
 #
 #   scc-sandbox run    --config FILE --workdir DIR            # the agent from the config, live
 #   scc-sandbox run    --config FILE --workdir DIR --cmd 'STR'   # scripted; output captured
 #   scc-sandbox run    --image IMG --shell                    # a bare shell, no config at all
-#   scc-sandbox verify [same flags]                           # prove the jail; run nothing
+#   scc-sandbox verify [same flags]                           # prove the sandbox; run nothing
 #
 # flags (repeatable ones are marked *):
 #   --config FILE       project settings, a shell file (see scc-sandbox.conf.example). ALWAYS
@@ -17,7 +17,7 @@
 #                       list (/share, /project*, /usr/local ...). Default: NONE -- only the
 #                       image, the workspace, the private home and $TMPDIR are mounted.
 #   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
-#   --setenv K=V *      non-secret variable for the jail. NOT for credentials: it appears in
+#   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
 #                       `ps` and argv.txt. Credentials go through TOKEN_FILE / PASS_ENV.
 #   --shell             a shell instead of the agent (with --cmd: STR, live on your terminal)
 #   --cmd STR           run STR instead of the agent; captured to the run directory
@@ -152,9 +152,9 @@ for _d in "${RO_DIRS[@]:-}";   do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && 
 for _d in "${A_RODIRS[@]:-}";  do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$PWD")" ); done
 [ "${#_ro[@]}" -gt 0 ] && export SANDBOX_RO_DIRS="$(join_nl "${_ro[@]}")"
 
-# The agent binary. The jail replaces your real $HOME with an empty one, so an agent
+# The agent binary. The sandbox replaces your real $HOME with an empty one, so an agent
 # installed under it (~/.local/bin/claude) is simply absent and the run dies with rc=127.
-# Bind the real file in at the same path and put its directory on the jail's PATH, so the
+# Bind the real file in at the same path and put its directory on the sandbox's PATH, so the
 # command can be a bare name. readlink -f: binding the symlink would leave it dangling.
 if [ -n "$AGENT_BIN" ]; then
   AGENT_BIN=$(abs "$AGENT_BIN" "$CONFIG_DIR")
@@ -290,9 +290,9 @@ while IFS= read -r _cf; do
   HOME_COPIED+=( "$_dst" )
 done <<< "${SANDBOX_HOME_COPIES:-}"
 
-# GATE FIRST. A run against a broken jail is worse than no run: it can write to
+# GATE FIRST. A run against a broken sandbox is worse than no run: it can write to
 # production, or read the answer while the report calls it blinded. Process cap applied
-# before it, so the gate (a child) and the jail are both bound by it.
+# before it, so the gate (a child) and the sandbox are both bound by it.
 apply_sandbox_limits
 # The gate gets the RESOLVED settings, not the raw flags: the config has been sourced once,
 # here, and the environment it produced is inherited. Passing the original flags would
@@ -322,7 +322,7 @@ if [ "${#SANDBOX_MASK_SKIPPED[@]}" -gt 0 ]; then
 fi
 
 # The batch escape hatch is loud on purpose: it is the only setting here that lets the
-# agent reach outside the jail, and a run made with it set is not a blinded run.
+# agent reach outside the sandbox, and a run made with it set is not a blinded run.
 if [ "$SANDBOX_BATCH_BLOCKED" = 0 ]; then
   echo "WARNING: SANDBOX_ALLOW_BATCH is set — batch submission is REACHABLE." >&2
   echo "         A submitted job runs on the host as ${USER:-$(id -un)}, outside every" >&2
@@ -370,7 +370,7 @@ if [ "$SHELL_MODE" = 1 ]; then
     echo "   workspace  $WORK            <- the only writable path"
     [ -n "$CWD_ARG" ] && echo "   starts in  $CWD_ARG"
     echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
-    echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the jail")"
+    echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
     echo "   read-only  /share, /usr/local, and the rest of the site bind list"
     [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && echo "   agent dirs ${SANDBOX_AUTOBOUND[*]} <- found in $PWD, mounted under \$HOME"
     echo

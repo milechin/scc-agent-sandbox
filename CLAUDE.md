@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # scc-agent-sandbox
 
-A general Singularity jail for running experimental or untrusted work on the BU SCC
+A general Singularity sandbox for running experimental or untrusted work on the BU SCC
 (`scc-sandbox`), plus **workloads** that sit on top of it. The first and only workload,
 `workloads/software-test/`, evaluates **software-install agents**: run an agent against a
 real package tree with one version hidden and see what it does.
@@ -40,7 +40,7 @@ flags — forwarding the raw flags would source the config a second time and cou
 with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
 with `readlink -f`, so a symlink works (it used to be the documented failure).
 
-**The jail mounts no site directories by default** — only the image, the workspace, the private
+**The sandbox mounts no site directories by default** — only the image, the workspace, the private
 `$HOME` and `$TMPDIR`. `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
 and `@scc` is the SCC's standard list. The software-test workload passes `--ro-dir @scc`. If the
 run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
@@ -103,17 +103,17 @@ Any new bind must be placed by asking whether it should shadow or be shadowed.
 **A `:ro` bind does not reach filesystems mounted under it.** Nested mounts keep their
 own flags, so section 2 enumerates them from `/proc/self/mountinfo` and binds each
 `:ro` after its parent. This was live: `/restricted/project` and
-`/restricted/projectnb` were `rw` inside, and the jail could write any restricted
+`/restricted/projectnb` were `rw` inside, and the sandbox could write any restricted
 project the user could. It read as contained because the obvious probe — a write at
 the mount root — fails with `EACCES` on permissions, so the gate must assert `EROFS`
 specifically. Nothing else in the site list has nested mounts *today*; the enumeration
 is per-host and per-run for that reason, and must not be turned back into a list.
 
 **Mounts are not the only view of the filesystem.** `--contain` does not unshare PID, so
-the jail saw ~284 host processes, and `/proc/<pid>/root/share/pkg.7/<pkg>/<ver>` of any
+the sandbox saw ~284 host processes, and `/proc/<pid>/root/share/pkg.7/<pkg>/<ver>` of any
 same-user process outside listed the **unmasked** target (a process's root is its own
 mount namespace, where no mask exists); `/proc/<pid>/environ` of those processes was
-readable too. Every other probe asked about a path in the jail's own view, so the gate
+readable too. Every other probe asked about a path in the sandbox's own view, so the gate
 passed throughout. `lib/jail.sh` passes `--pid --ipc`, and the gate asserts the leak through
 `/proc` plus a negative control that rebuilds the argv without them and requires the leak
 to reappear. When adding an isolation control, ask what *other* route reaches the thing
@@ -140,7 +140,7 @@ around it.
 `SANDBOX_HOME_FILES` binds individual files into the private home, opt-in with no
 default because the case it exists for is a credential. Bound rather than copied so no
 live token lands in a run directory; read-write so token refresh works, which is also
-the only write path from the jail back into the real home. Measured: an in-place write
+the only write path from the sandbox back into the real home. Measured: an in-place write
 to a bind-mounted file reaches the host, an atomic rename over it does not.
 
 `SANDBOX_PASS_ENV` is the third route for a credential: names of variables to let through
@@ -177,13 +177,13 @@ inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),
 
 ```bash
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-./scc-sandbox verify --image $IMG                         # the core gate, bare jail: 14 checks
+./scc-sandbox verify --image $IMG                         # the core gate, bare sandbox: 14 checks
 ./scc-sandbox verify --image $IMG --ro-dir @scc           # …with the SCC dirs mounted: 17 — run after ANY lib/ change
 ./scc-sandbox run    --image $IMG --ro-dir @scc --mask DIR --cmd '…'   # a workload-free run
 ./scc-sandbox run    --config my.conf --workdir DIR       # the agent from a config, in DIR (see scc-sandbox.conf.example)
 C=workloads/software-test/cases/fftw-3.3.8.env
 ./verify-sandbox.sh $C                                    # the gate with the software-test checks
-./run-agent.sh      $C --shell                            # interactive, inside the jail
+./run-agent.sh      $C --shell                            # interactive, inside the sandbox
 ./run-agent.sh      $C --agent-cmd '…'                    # scripted; output captured to $OUT
 SANDBOX_VERBOSE=1 ./verify-sandbox.sh $C                  # restore Singularity INFO/WARNING
 shellcheck scc-sandbox lib/*.sh workloads/software-test/*.sh   # sources carry shellcheck directives; not installed by default
@@ -239,7 +239,7 @@ These came out of building it, usually the hard way.
 
 ## Open items
 
-1. **The alma8 image.** The pilot is CentOS 7, which exercises the jail machinery
+1. **The alma8 image.** The pilot is CentOS 7, which exercises the sandbox machinery
    honestly but cannot test an agent whose references describe alma8 and
    `/share/pkg.8`. When that image exists, a case only needs `IMAGE=` and
    `PKG_ROOT=/share/pkg.8` changed.
@@ -263,7 +263,7 @@ These came out of building it, usually the hard way.
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
 6. **Interactive mode with `SANDBOX_PASS_ENV` is untested.** Scripted `claude -p`
-   authenticates inside the jail from `CLAUDE_CODE_OAUTH_TOKEN` alone (measured, no
+   authenticates inside the sandbox from `CLAUDE_CODE_OAUTH_TOKEN` alone (measured, no
    credential file bound). `--shell` with the TUI still needs the `SANDBOX_HOME_COPIES`
    seed for onboarding and folder trust; whether the token alone satisfies its login
    screen was not checked.
@@ -277,7 +277,7 @@ These came out of building it, usually the hard way.
 ## Decided and reverted — do not relitigate without new information
 
 - **Auto-discovering a project config** (`./.scc-sandbox.conf`) was declined by the maintainer: the
-  config is sourced, so finding one in a project directory would execute it outside the jail
+  config is sourced, so finding one in a project directory would execute it outside the sandbox
   with the user's credentials. `--config` is always explicit.
 - **Hiding the version directory *entry*** (not just its contents) was built, worked,
   and was reverted deliberately. It costs one bind per sibling version — 47 versus 26
@@ -306,5 +306,5 @@ These came out of building it, usually the hard way.
   declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
   now `workloads/software-test/cases/fftw-3.3.8.env`. The wrappers still take any path.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
-  read-write, which is right for interactive work and wrong for a jail. Its bind list
+  read-write, which is right for interactive work and wrong for a sandbox. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.

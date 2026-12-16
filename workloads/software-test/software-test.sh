@@ -1,8 +1,8 @@
 #!/bin/bash
 # software-test.sh — test a software-install agent on the SCC, on top of scc-sandbox.
 #
-#   software-test.sh verify <case>                       # prove the jail for this case
-#   software-test.sh run    <case> --shell               # interactive, inside the jail
+#   software-test.sh verify <case>                       # prove the sandbox for this case
+#   software-test.sh run    <case> --shell               # interactive, inside the sandbox
 #   software-test.sh run    <case> --agent-cmd '…'       # scripted; output captured
 #   software-test.sh run    --image IMG --shell          # NO case file: nothing blinded
 #
@@ -16,9 +16,9 @@
 #   --out DIR  --work DIR      run directory and workspace
 #
 # This is a WORKLOAD: it knows about package trees, Lmod and case files, and nothing about
-# how the jail is built. It turns its settings into flags for ../../scc-sandbox -- a mask on
+# how the sandbox is built. It turns its settings into flags for ../../scc-sandbox -- a mask on
 # the target, LMOD_IGNORE_CACHE, and probes.sh for the checks that only make sense here --
-# and never composes an argv. The jail and its gate are the core's.
+# and never composes an argv. The sandbox and its gate are the core's.
 set -uo pipefail
 
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"

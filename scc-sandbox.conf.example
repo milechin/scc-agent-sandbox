@@ -9,8 +9,8 @@
 # The Singularity image (or give --image, or set SANDBOX_IMAGE).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 
-# The agent. AGENT_BIN is bound into the jail read-only (the jail replaces your real $HOME,
-# so ~/.local/bin/claude is not otherwise there) and its directory goes on the jail's PATH.
+# The agent. AGENT_BIN is bound into the sandbox read-only (the sandbox replaces your real $HOME,
+# so ~/.local/bin/claude is not otherwise there) and its directory goes on the sandbox's PATH.
 # AGENT_CMD is what runs when you give neither --cmd nor --shell; default: the basename of
 # AGENT_BIN, else `claude`.
 AGENT_BIN=$HOME/.local/bin/claude
@@ -25,7 +25,7 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #   PASS_ENV: variables already in your environment to let through, by name.
 #PASS_ENV=( ANTHROPIC_API_KEY )
 
-# SITE DIRECTORIES. By default the jail mounts ONLY the image, your --workdir (writable),
+# SITE DIRECTORIES. By default the sandbox mounts ONLY the image, your --workdir (writable),
 # your private home and $TMPDIR. None of the SCC's shared filesystems are there until you
 # list them: uncomment what this project actually needs. Each is bound READ-ONLY, nested
 # mounts included, so the agent can read them and never write them. Listing one here also
@@ -42,7 +42,7 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #  /usr1 /usr2 /usr3 /usr4      # all users' home areas; your own home is mounted anyway
 #)
 # Not listed on purpose: /var/spool/sge. It is the batch system's spool, and a job
-# submitted from inside runs on the host outside every mask, so the jail leaves it out.
+# submitted from inside runs on the host outside every mask, so the sandbox leaves it out.
 
 # Hide paths from the agent (their contents; an empty directory is bound over them).
 #MASKS=( /projectnb/myproj/answer-key )

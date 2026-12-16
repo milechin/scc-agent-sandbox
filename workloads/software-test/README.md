@@ -3,13 +3,13 @@
 Evaluate a **software-install agent** on the BU SCC: run it against a real package tree
 with one version hidden, and see what it does. It is a *workload* on top of the
 `scc-sandbox` core (`../../README.md`): it knows about package trees, Lmod and case files,
-and nothing about how the jail is built.
+and nothing about how the sandbox is built.
 
 What it adds to the core, through flags and a probe file:
 
 - a **mask on the target** `<pkg root>/<pkg>/<ver>`, so the version is empty and absent
   from `module avail`;
-- `LMOD_IGNORE_CACHE=yes` in the jail (the agent sees it too);
+- `LMOD_IGNORE_CACHE=yes` in the sandbox (the agent sees it too);
 - **checks** (`probes.sh`) that the package tree is read-only, the target is hidden and
   reported *unknown*, the prior version is still readable, and the case files are masked;
 - `case`, `pkg_root`, `pkg`, `ver`, `prior_ver`, `blinded` (and `produced_expect_bin`) in
@@ -24,7 +24,7 @@ Needs a compute node (`$NSLOTS` set), and a clone as described in the main READM
 ```bash
 cd /projectnb/<your-project>/scc-agent-sandbox
 
-./verify-sandbox.sh workloads/software-test/cases/fftw-3.3.8.env   # prove the jail for this case
+./verify-sandbox.sh workloads/software-test/cases/fftw-3.3.8.env   # prove the sandbox for this case
 ./run-agent.sh      workloads/software-test/cases/fftw-3.3.8.env --shell
 ```
 
@@ -34,7 +34,7 @@ cd /projectnb/<your-project>/scc-agent-sandbox
 at any path still works, since the path is an argument.
 
 The case file names the version to hide. It is optional — drop it and pass `--image` for
-the same jail with nothing blinded; see [Running without a case](#running-without-a-case).
+the same sandbox with nothing blinded; see [Running without a case](#running-without-a-case).
 
 The shell banner adds a `blinded` row naming the masked path.
 
@@ -88,7 +88,7 @@ at all if `--image` is given. Flags win over the case, which wins over the envir
 The case file is **optional**. It supplies the blinding target, so without one nothing
 is hidden: you get the isolation — read-only `/share`, a private `$HOME`, one writable
 workspace, the harness masked, batch submission blocked — against a package tree that
-is complete. That is what you want for exercising an agent's behaviour, or the jail
+is complete. That is what you want for exercising an agent's behaviour, or the sandbox
 itself, when no version needs hiding.
 
 ```bash

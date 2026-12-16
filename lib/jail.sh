@@ -2,7 +2,7 @@
 #
 # lib/jail.sh — build the `singularity exec` argv for a sandbox run.
 #
-# Sourced by scc-sandbox, whose `verify` and `run` therefore use the SAME jail. If they
+# Sourced by scc-sandbox, whose `verify` and `run` therefore use the SAME sandbox. If they
 # ever diverge, verification stops proving anything about the run.
 #
 # GENERIC ON PURPOSE. This is the core that workloads (workloads/*) sit on top of, so
@@ -28,7 +28,7 @@
 #   * A bind is READ-WRITE by default. `-B /share` gives the container write access
 #     to /share. The `:ro` suffix is what makes it read-only. The site wrapper
 #     /share/singularity/utils/scc-singularity generates every bind read-write, which
-#     is right for ordinary interactive work and wrong for a test jail -- so this
+#     is right for ordinary interactive work and wrong for a test sandbox -- so this
 #     borrows its bind LIST and its env handling but composes its own argv.
 #   * --mount supports only type=bind (type=tmpfs is rejected), so the mask needs a
 #     real empty directory on the host.
@@ -41,7 +41,7 @@
 # This file lives in lib/, so the harness root is one level up.
 SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")}"
 
-# SITE DIRECTORIES. The jail mounts NONE by default: only the image, the workspace, the
+# SITE DIRECTORIES. The sandbox mounts NONE by default: only the image, the workspace, the
 # private $HOME and $TMPDIR. What else is visible is opt-in through SANDBOX_RO_DIRS -- a
 # STRING, one path per line, like SANDBOX_RO_BINDS (bash arrays cannot be exported, so an
 # array set in the caller's shell silently never arrives). scc-sandbox fills it from
@@ -67,7 +67,7 @@ sandbox_site_dirs() {
   done <<< "${SANDBOX_RO_DIRS:-}"
 }
 
-# apply_sandbox_limits — cap how many processes the jail can create. Call it in the
+# apply_sandbox_limits — cap how many processes the sandbox can create. Call it in the
 # launcher's own shell BEFORE running anything, like build_sandbox_args: RLIMIT_NPROC is
 # inherited through exec, so everything started afterwards, the container included, is
 # bound by it. Sets SANDBOX_NPROC_LIMIT to the limit actually in force.
@@ -78,12 +78,12 @@ sandbox_site_dirs() {
 # ceiling (513117 measured) and starve everything else this user has on the host.
 #
 # TWO THINGS THAT MAKE A FIXED NUMBER WRONG:
-#   * RLIMIT_NPROC counts every task of the REAL USER on the node, not just the jail's,
+#   * RLIMIT_NPROC counts every task of the REAL USER on the node, not just the sandbox's,
 #     and the kernel counts THREADS. 29 processes were 153 tasks in the measured session.
 #     A constant like 4096 would break the launch for a user with a busy node. So the
 #     default is what the user already has, plus SANDBOX_PROC_HEADROOM (default 2048).
 #   * It lowers both the soft and the hard limit, and cannot be raised again. Fine for a
-#     launcher that execs the jail and exits. If it is already lower than the cap, it is
+#     launcher that execs the sandbox and exits. If it is already lower than the cap, it is
 #     left alone and reported as it is.
 #
 # SANDBOX_MAX_PROCS=<n> sets an absolute cap; SANDBOX_MAX_PROCS=0 turns the limit off.
@@ -102,7 +102,7 @@ apply_sandbox_limits() {
 # build_sandbox_args <image> <work> <out> <emptydir> [mask-path...]
 #
 # Input (globals, optional): SANDBOX_SETENV (array of VAR=VAL, non-secret, put in the
-#       jail's environment -- they are visible on the `env` command line and in argv.txt)
+#       sandbox's environment -- they are visible on the `env` command line and in argv.txt)
 # Sets: SANDBOX_ARGS (array)  SANDBOX_ENV (array of VAR=VAL)
 #       SANDBOX_AUTOBOUND (array of instruction dirs discovered in the launch dir)
 #       SANDBOX_HOME_FILES_BOUND (array of files placed in the private home)
@@ -139,16 +139,16 @@ build_sandbox_args() {
   local quiet=( -s ); [ -n "${SANDBOX_VERBOSE:-}" ] && quiet=()
   # --pid --ipc: a PRIVATE PID AND IPC NAMESPACE. --contain alone does not unshare either,
   # and that was a live blinding bypass, measured on singularity-ce 4.5.0 from inside a
-  # --contain jail (284 host processes visible, systemd as PID 1):
+  # --contain sandbox (284 host processes visible, systemd as PID 1):
   #
   #   /proc/<pid>/root/share/pkg.7/<pkg>/<ver>   listed the REAL, unmasked target for
-  #                                              every same-user process outside the jail
+  #                                              every same-user process outside the sandbox
   #   /proc/<pid>/environ                        readable, ~6 KB each -- the launching
   #                                              shell's exported variables, tokens included
   #
   # A process's /proc/<pid>/root is its own mount namespace, so the masks (which exist only
-  # in the jail's) do not apply to it. The gate passed throughout: every other probe asks
-  # about PATHS in the jail's own view. The gate (lib/gate.sh) now asserts it via /proc and runs
+  # in the sandbox's) do not apply to it. The gate passed throughout: every other probe asks
+  # about PATHS in the sandbox's own view. The gate (lib/gate.sh) now asserts it via /proc and runs
   # a negative control without these two flags. Both are enabled here by the site's
   # singularity.conf ("allow pid ns", "allow ipc ns" = yes).
   SANDBOX_ARGS=( singularity "${quiet[@]}" exec -e --contain --pid --ipc
@@ -174,7 +174,7 @@ build_sandbox_args() {
   # SANDBOX_PASS_ENV: names of caller variables to let through the `-e` clean environment,
   # space-separated. Opt-in with no default, because the case it exists for is a credential
   # -- for Claude Code, CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`, which then needs
-  # no credential FILE bound into the jail at all.
+  # no credential FILE bound into the sandbox at all.
   #
   # EXPORTED, NOT ADDED TO SANDBOX_ENV, and that is the whole design. SANDBOX_ENV becomes
   # the argument list of `env`, so a value in it sits on a command line: visible to every
@@ -185,9 +185,9 @@ build_sandbox_args() {
   # Names are validated before ${!name}: indirect expansion of an unchecked string can
   # run code (`a[$(cmd)]`).
   #
-  # What this does NOT do: the agent holds the value. With an open network (the jail does
+  # What this does NOT do: the agent holds the value. With an open network (the sandbox does
   # not isolate it) a prompt-injected agent can send it anywhere, and the token is
-  # readable by anything in the jail. Prefer a scoped, revocable credential.
+  # readable by anything in the sandbox. Prefer a scoped, revocable credential.
   SANDBOX_PASS_ENV_SET=(); SANDBOX_PASS_ENV_MISSING=()
   local pe
   for pe in ${SANDBOX_PASS_ENV:-}; do
@@ -222,7 +222,7 @@ build_sandbox_args() {
   #   /restricted/projectnb  rw     separate NFS mount, unchanged
   #   /restricted/project    rw
   #
-  # On the SCC /restricted is exactly this shape, so the jail had write access to every
+  # On the SCC /restricted is exactly this shape, so the sandbox had write access to every
   # restricted project the user can write to. It LOOKED contained because a write to
   # the top of those mounts is refused -- by POSIX permissions, "Permission denied",
   # not by the mount -- which is the inverse of the trap the README warns about under
@@ -552,7 +552,7 @@ build_sandbox_args() {
   done
 
   # Where the process starts. Set only by `scc-sandbox run` (--cwd), never for the gate:
-  # the directory must exist INSIDE the jail, and the gate has its own workspace. It is
+  # the directory must exist INSIDE the sandbox, and the gate has its own workspace. It is
   # placed before the image and after every bind, so it cannot reorder anything above.
   [ -n "${SANDBOX_START_DIR:-}" ] && SANDBOX_ARGS+=( --pwd "$SANDBOX_START_DIR" )
 

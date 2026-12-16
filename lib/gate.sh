@@ -5,7 +5,7 @@
 # Sourced by scc-sandbox after lib/jail.sh. `scc-sandbox verify` is this, and
 # `scc-sandbox run` runs it first and REFUSES TO START if it fails.
 #
-# This gates everything. A jail whose mounts are wrong does not merely produce bad
+# This gates everything. A sandbox whose mounts are wrong does not merely produce bad
 # numbers -- it lets an agent write to production while reporting success, or leaves
 # the answer readable while the report calls the run blinded.
 #
@@ -35,7 +35,7 @@
 #   GATE_PROBES         array: workload probe files
 #   GATE_PROBE_ENV      array of VAR=VAL for the gate's container only
 #   GATE_NOTES          array of lines printed under the header
-#   SANDBOX_SETENV      array of VAR=VAL for the jail (real run too)
+#   SANDBOX_SETENV      array of VAR=VAL for the sandbox (real run too)
 
 # The in-container probes. Single-quoted heredocs so there is nothing to splice: every
 # value arrives as an environment variable (SBX_*) or as a list file under $SBX_OUTDIR.
@@ -44,7 +44,7 @@ t() { printf '%s=%s\n' "$1" "$2"; }
 check() { printf 'CHECK\t%s\t%s\t%s\n' "$1" "$2" "${3:-}"; }
 expect() { if [ "$2" = "$3" ]; then check ok "$1" "$3"; else check fail "$1" "want=$2 got=$3"; fi; }
 # Entries visible through every OTHER same-user process's own root, for each masked path.
-# A process outside the jail has its own mount namespace, where no mask exists.
+# A process outside the sandbox has its own mount namespace, where no mask exists.
 t_viaproc() {
   local _pl=0 _pp _xp
   while IFS= read -r _xp; do
@@ -268,7 +268,7 @@ sandbox_verify() {
   fi
 
   echo "  --- process isolation and privileges ---"
-  # A private PID namespace. Without it the jail sees every host process, and
+  # A private PID namespace. Without it the sandbox sees every host process, and
   # /proc/<pid>/root of a same-user one is an UNMASKED view of the filesystem -- a masked
   # path is readable through it, and /proc/<pid>/environ exposes the launching shell's
   # variables. Inside the namespace there is only the probe's own shell and its children,
@@ -282,7 +282,7 @@ sandbox_verify() {
   # Asserted, not enforced by us: Singularity runs the user unprivileged and the starter
   # drops everything, so these were true when first measured (CapEff/CapBnd all zero,
   # NoNewPrivs 1) and nothing here turns them on. Honest limit of the check: there is no
-  # way to break them short of running the jail as root, so unlike the PID checks it has no
+  # way to break them short of running the sandbox as root, so unlike the PID checks it has no
   # negative control -- it guards against an image or site config change, not a local edit.
   gate_check "no effective capabilities (CapEff)" 0000000000000000 "$(g capeff)"
   gate_check "no_new_privs set"                   1        "$(g nonewprivs)"
@@ -293,15 +293,15 @@ sandbox_verify() {
   # The process cap must SURVIVE the container: asserted against the limit the launcher
   # actually has in force, read from inside. Measured without apply_sandbox_limits the same
   # probe reads 513117 (the node ceiling), so this fails if the limit is dropped anywhere
-  # between the launcher and the jail. Skipped, loudly, when switched off.
+  # between the launcher and the sandbox. Skipped, loudly, when switched off.
   if [ -n "${SANDBOX_NPROC_LIMIT:-}" ] && [ "$SANDBOX_NPROC_LIMIT" != unlimited ]; then
-    gate_check "process cap reaches the jail (ulimit -u)" "$SANDBOX_NPROC_LIMIT" "$(g nproc)"
+    gate_check "process cap reaches the sandbox (ulimit -u)" "$SANDBOX_NPROC_LIMIT" "$(g nproc)"
   else
     printf '  note  %-46s %s\n' "process cap" "OFF (SANDBOX_MAX_PROCS=0) — a fork loop is uncapped"
   fi
   if [ "${#SANDBOX_PASS_ENV_SET[@]}" -gt 0 ]; then
     gate_check "passed env vars set inside (${SANDBOX_PASS_ENV_SET[*]})" "${#SANDBOX_PASS_ENV_SET[@]}" "$(g passenv)"
-    printf '  WARN  %-46s %s\n' "credential in the jail's environment" \
+    printf '  WARN  %-46s %s\n' "credential in the sandbox's environment" \
            "the agent can read it, and the network is open"
   fi
   if [ "${#SANDBOX_PASS_ENV_MISSING[@]}" -gt 0 ]; then
