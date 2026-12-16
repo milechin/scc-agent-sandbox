@@ -29,7 +29,7 @@ Do **not** `export` it from `~/.bashrc`: the variable outranks your saved `/logi
 change your ordinary Claude sessions. The sandbox replaces `$HOME`, so the agent cannot see this
 file; `TOKEN_FILE` (below) reads it only at launch. The token is a credential the agent holds
 while it runs and the network is open, so see
-[SANDBOX_PASS_ENV](agent-settings.md#sandbox_pass_env-a-credential-by-environment) for what that does and
+[passing a credential](agent-settings.md#passing-a-credential-by-name) for what that does and
 does not protect.
 
 ### 2. Run it
@@ -51,48 +51,36 @@ sandbox's home is **clean on purpose** — none of your local Claude settings ar
 the TUI shows its first-run setup (the theme picker, and the folder-trust prompt the first time
 it sees a directory) on each run.
 
-**With flags and environment only** (no config), the same three needs are met like this:
+**With flags only** (no config), the same two needs are met like this:
 
 ```bash
-S=/projectnb/<your-project>/scc-agent-sandbox            # the clone
 cd /projectnb/<your-project>/my-agent                    # ./.claude/skills is picked up
-
-export SANDBOX_AGENT_DIR=$HOME/.local                    # the binary; its bin/ goes on PATH
-export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
-export SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN          # the NAME is passed in; see below
-
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" --shell           # by hand
-"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" \
-    --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
+CLAUDE=$(readlink -f ~/.local/bin/claude)                # readlink -f: binding the symlink would dangle
+
+export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
+scc-sandbox run --image "$IMG" --workdir "$PWD" \
+    --ro-bind "$CLAUDE:$HOME/.local/bin/claude" --setenv PREPEND_PATH=$HOME/.local/bin \
+    --pass-env CLAUDE_CODE_OAUTH_TOKEN \
+    --shell --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'
 ```
 
-What the lines do:
+`--pass-env` passes the variable by *name*: the value is never on a command line. What each
+piece does:
 
-| line | job | needed when |
+| flag | config key | job |
 |---|---|---|
-| `SANDBOX_AGENT_DIR` | puts the binary in the sandbox | always, in some form (`AGENT_BIN` in a config) |
-| `SANDBOX_PASS_ENV` + the token | the credential, passed by name | always (`TOKEN_FILE` in a config) |
+| `--ro-bind` + `--setenv PREPEND_PATH` | `AGENT_BIN` | puts the binary in the sandbox and on its `PATH` |
+| `--pass-env` | `TOKEN_FILE` / `PASS_ENV` | the credential, passed by name |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
-`SANDBOX_AGENT_DIR` (above) binds a whole directory and puts its `bin/` on `PATH`. To bind
-only the one file — Claude Code's installer leaves `~/.local/bin/claude` as a symlink to a
-single native binary — use `SANDBOX_RO_BINDS` and call it by absolute path:
-
-```bash
-export SANDBOX_RO_BINDS="$(readlink -f ~/.local/bin/claude):$HOME/.local/bin/claude"
-CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)" \
-SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN \
-"$S/scc-sandbox" run --image "$IMG" --cmd "$HOME/.local/bin/claude -p 'Reply AUTHOK'"
-```
-
-`readlink -f` matters: binding the symlink itself would leave it dangling inside. Measured
-with Claude Code 2.1.348: `claude --version` runs in the sandbox, and `claude -p` authenticates
-from the environment token alone. `PATH` inside is clean, which is why
-the command is an absolute path. A version upgrade changes the symlink target, so
-resolve it at launch as above rather than hard-coding it. See
-[SANDBOX_PASS_ENV](agent-settings.md#sandbox_pass_env-a-credential-by-environment) for the token.
+`AGENT_BIN` does this for you. Claude Code's installer leaves `~/.local/bin/claude` as a
+symlink to a single native binary, so bind the *resolved* file (`readlink -f`); binding the
+symlink itself would leave it dangling inside. A version upgrade changes the symlink target, so
+resolve it at launch as above rather than hard-coding it. Measured with Claude Code 2.1.348:
+`claude --version` runs in the sandbox, and `claude -p` authenticates from the environment
+token alone. See [passing a credential](agent-settings.md#passing-a-credential-by-name).
 
 The private `$HOME` starts empty, so Claude Code re-runs first-time setup on every run: the
 theme picker, and the folder-trust prompt. The token (measured) satisfies the login itself, and
@@ -101,10 +89,10 @@ settings, so a run is not contaminated by them.
 
 Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
 sandbox from the environment token alone.
-`SINGULARITYENV_ANTHROPIC_API_KEY` replaces the credential line if you use an API key.
+For an API key instead, use `PASS_ENV=( ANTHROPIC_API_KEY )` in place of `TOKEN_FILE`.
 
 For another agent, the same two settings apply with different values;
-`SANDBOX_AUTOBIND_DIRS` changes the instruction directory name.
+`AUTOBIND_DIRS` in the config changes the instruction directory name.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
 `argv.txt` recording exactly what ran — including `autobound=`, so a run says what it was given.

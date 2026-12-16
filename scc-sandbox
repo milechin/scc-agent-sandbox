@@ -12,7 +12,7 @@
 #                       a project directory would run with your credentials.
 #   --workdir DIR       the project: the writable workspace, and where the agent starts.
 #                       Shorthand for --work DIR --cwd DIR.
-#   --image FILE        the Singularity image (or IMAGE in the config, or SANDBOX_IMAGE)
+#   --image FILE        the Singularity image (or IMAGE in the config)
 #   --ro-dir PATH *     mount PATH read-only (nested mounts too). `@scc` is the SCC's standard
 #                       list (/share, /project*, /usr/local ...). Default: NONE -- only the
 #                       image, the workspace and the private home are mounted.
@@ -22,6 +22,12 @@
 #   --lmod              make the `module` command work inside: mounts /usr/local (Lmod and its
 #                       profile) and /share (the module files and package trees) read-only.
 #                       Or LMOD=1 in the config. Needs nothing else; `--ro-dir @scc` includes it.
+#   --ro-bind SRC:DST * an extra read-only bind (or RO_BINDS in the config)
+#   --pass-env NAME *   let an environment variable through by name (or PASS_ENV)
+#   --allow-qsub        ALLOW batch submission (or ALLOW_QSUB=1): a job runs on the host OUTSIDE
+#                       every mask. Mounts /usr/local and /var/spool/sge. Off by default.
+#   --max-procs N       cap on tasks you may run on the node, 0 = off (or MAX_PROCS in the config)
+#   --verbose           show Singularity's INFO/WARNING output while diagnosing (or VERBOSE=1)
 #   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
 #   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
 #                       `ps` and argv.txt. Credentials go through TOKEN_FILE / PASS_ENV.
@@ -48,14 +54,26 @@
 # lib/sandbox.sh, so what is verified is literally what is run. A workload (workloads/*)
 # passes flags; it never composes an argv of its own.
 #
-# Everything else is environment: SANDBOX_AGENT_DIR, SANDBOX_RO_BINDS, SANDBOX_RO_DIRS,
-# SANDBOX_AUTOBIND_*, SANDBOX_PASS_ENV,
-# SANDBOX_BLIND_EXTRA, SANDBOX_MAX_PROCS, SANDBOX_ALLOW_BATCH, SANDBOX_VERBOSE. See README.
+# The config is the main interface; flags are for one-off changes. Environment variables are
+# NOT read: a SANDBOX_* variable in your shell is ignored (with a warning), so a stray one cannot
+# change a run. See README.
 #
 # Needs a compute node ($NSLOTS set).
 set -uo pipefail
 
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+# Environment variables are not an interface. Drop any SANDBOX_* the caller's shell has, so a stray
+# one cannot silently change a run. The one exception is the gate: `run` calls `scc-sandbox verify`
+# as a direct child and hands it the RESOLVED settings through these very variables, marked by
+# _SBX_PARENT (the parent's pid, which only a real parent can match).
+if [ "${_SBX_PARENT:-}" != "$PPID" ]; then
+  _ign=$(compgen -v SANDBOX_ | tr '\n' ' ')
+  for _v in $(compgen -v SANDBOX_); do unset "$_v"; done
+  [ -z "$_ign" ] || echo "scc-sandbox: ignoring environment variable(s): ${_ign}-- settings come from the config file and flags (see README)" >&2
+  unset _ign _v
+fi
+unset _SBX_PARENT
 # shellcheck source=lib/sandbox.sh
 . "$HERE/lib/sandbox.sh"
 # shellcheck source=lib/gate.sh
@@ -82,7 +100,7 @@ join_nl() { local IFS=$'\n'; printf '%s' "$*"; }
 
 A_CONFIG=""; A_WORKDIR=""; A_IMAGE=""; A_OUT=""; A_WORK=""; A_CWD=""; A_NAME=""; A_CMD=""
 SHELL_MODE=0; CMD_GIVEN=0
-A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0
+A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0; A_QSUB=0; A_MAXPROCS=""; A_VERBOSE=0; A_ROBINDS=(); A_PASS=()
 GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -99,6 +117,14 @@ while [ $# -gt 0 ]; do
                  A_RODIRS+=( "$2" ); shift 2 ;;
     --host-tmpdir) A_HOSTTMP=1; shift ;;
     --lmod)      A_LMOD=1; shift ;;
+    --allow-qsub) A_QSUB=1; shift ;;
+    --verbose)   A_VERBOSE=1; shift ;;
+    --max-procs) need "$1" $#; [[ $2 =~ ^[0-9]+$ ]] || die "--max-procs wants a number, got '$2'"
+                 A_MAXPROCS=$2; shift 2 ;;
+    --ro-bind)   need "$1" $#; [[ $2 == ?*:?* ]] || die "--ro-bind wants SRC:DST, got '$2'"
+                 A_ROBINDS+=( "$2" ); shift 2 ;;
+    --pass-env)  need "$1" $#; valid_name "$2" || die "--pass-env '$2' is not a variable name"
+                 A_PASS+=( "$2" ); shift 2 ;;
     --mask)      need "$1" $#
                  # Empty or "/" would hide nothing useful or the whole container.
                  [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
@@ -122,6 +148,7 @@ done
 IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
 PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); LMOD=0
+ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0; AUTOBIND_DIRS=( .claude )
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
   [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
@@ -136,8 +163,8 @@ C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME; C_AGENT_CMD=$AGENT_CMD
 # ---- image and working directory ----------------------------------------------------
 if   [ -n "$A_IMAGE" ];  then IMAGE=$(abs "$A_IMAGE" "$PWD")
 elif [ -n "$C_IMAGE" ];  then IMAGE=$(abs "$C_IMAGE" "$CONFIG_DIR")
-else                          IMAGE=${SANDBOX_IMAGE:-}; fi
-[ -n "$IMAGE" ] || die "no image: give --image <file>, IMAGE in the config, or set SANDBOX_IMAGE"
+fi
+[ -n "$IMAGE" ] || die "no image: give --image <file>, or IMAGE in the config"
 
 WORKDIR=""
 if   [ -n "$A_WORKDIR" ]; then WORKDIR=$(abs "$A_WORKDIR" "$PWD")
@@ -164,6 +191,11 @@ for _d in "${RO_DIRS[@]:-}";   do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && 
 for _d in "${A_RODIRS[@]:-}";  do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$PWD")" ); done
 # Lmod lives in the host's /usr/local and its module tree is under /share: those two, no more.
 if [ "$A_LMOD" = 1 ] || [ "${LMOD:-0}" = 1 ]; then _ro+=( /usr/local /share ); fi
+# qsub: the clients live under /usr/local and the SGE spool is /var/spool/sge. Allowing it
+# breaks containment (a job runs on the host outside every mask), so it is never implied.
+if [ "$A_QSUB" = 1 ] || [ "${ALLOW_QSUB:-0}" = 1 ]; then
+  export SANDBOX_ALLOW_BATCH=1; _ro+=( /usr/local /var/spool/sge )
+fi
 [ "${#_ro[@]}" -gt 0 ] && export SANDBOX_RO_DIRS="$(join_nl "${_ro[@]}")"
 
 # The host's $TMPDIR is opt-in: --host-tmpdir, HOST_TMPDIR=1 in the config, or the environment
@@ -195,7 +227,12 @@ DEFAULT_CMD=${C_AGENT_CMD:-$([ -n "$AGENT_BIN" ] && basename "$AGENT_BIN")}
 # THIS process's environment and handed over by name (SANDBOX_PASS_ENV): it is never an
 # argument of any command, so it is not in `ps`, argv.txt or run.meta, and not printed.
 # `verify` runs nothing as the agent, so it does not read the file at all.
-PASS=( "${PASS_ENV[@]:-}" )
+PASS=()
+for _p in "${PASS_ENV[@]:-}" "${A_PASS[@]:-}"; do
+  [ -n "$_p" ] || continue
+  valid_name "$_p" || die "PASS_ENV '$_p' is not a variable name"
+  PASS+=( "$_p" )
+done
 if [ -n "$TOKEN_FILE" ]; then
   valid_name "$TOKEN_ENV" || die "TOKEN_ENV '$TOKEN_ENV' is not a variable name"
   TOKEN_FILE=$(abs "$TOKEN_FILE" "$CONFIG_DIR")
@@ -212,7 +249,15 @@ if [ -n "$TOKEN_FILE" ]; then
   fi
 fi
 [ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
+for _b in "${A_ROBINDS[@]:-}"; do [ -n "$_b" ] && RO_BINDS+=( "$_b" ); done
 [ "${#RO_BINDS[@]}" -gt 0 ] && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
+# Settings that were environment variables: now config keys, resolved here into the variables
+# lib/sandbox.sh reads. (They are internal; the caller's own SANDBOX_* were dropped above.)
+[ -n "$A_MAXPROCS" ] && MAX_PROCS=$A_MAXPROCS
+[ -z "$MAX_PROCS" ] || [[ $MAX_PROCS =~ ^[0-9]+$ ]] || die "MAX_PROCS wants a number, got '$MAX_PROCS'"
+[ -z "$MAX_PROCS" ] || export SANDBOX_MAX_PROCS=$MAX_PROCS
+if [ "$A_VERBOSE" = 1 ] || [ "${VERBOSE:-0}" = 1 ]; then export SANDBOX_VERBOSE=1; fi
+export SANDBOX_AUTOBIND_DIRS="${AUTOBIND_DIRS[*]:-}"
 if [ -n "$WORKDIR" ]; then
   # The project's own .claude/ (skills, agents) is found from the working directory.
   export SANDBOX_AUTOBIND_FROM="$WORKDIR"
@@ -296,7 +341,7 @@ for _m in "${SANDBOX_SETENV[@]:-}";  do [ -n "$_m" ] && FWD+=( --setenv "$_m" );
 for _m in "${GATE_PROBES[@]:-}";     do [ -n "$_m" ] && FWD+=( --probe "$_m" ); done
 for _m in "${GATE_PROBE_ENV[@]:-}";  do [ -n "$_m" ] && FWD+=( --probe-env "$_m" ); done
 for _m in "${GATE_NOTES[@]:-}";      do [ -n "$_m" ] && FWD+=( --note "$_m" ); done
-if ! "$HERE/scc-sandbox" verify "${FWD[@]}" >"$OUT/verify.log" 2>&1; then
+if ! _SBX_PARENT=$$ "$HERE/scc-sandbox" verify "${FWD[@]}" >"$OUT/verify.log" 2>&1; then
   echo "REFUSING TO RUN — sandbox verification failed. See $OUT/verify.log" >&2
   tail -n 20 "$OUT/verify.log" >&2
   exit 1
@@ -317,7 +362,7 @@ fi
 # The batch escape hatch is loud on purpose: it is the only setting here that lets the
 # agent reach outside the sandbox, and a run made with it set is not a blinded run.
 if [ "$SANDBOX_BATCH_BLOCKED" = 0 ]; then
-  echo "WARNING: SANDBOX_ALLOW_BATCH is set — batch submission is REACHABLE." >&2
+  echo "WARNING: ALLOW_QSUB is set — batch submission is REACHABLE." >&2
   echo "         A submitted job runs on the host as ${USER:-$(id -un)}, outside every" >&2
   echo "         mask: it can write /share and read anything that was masked." >&2
 fi
@@ -367,7 +412,7 @@ if [ "$SHELL_MODE" = 1 ]; then
       [ -n "$CWD_ARG" ] && _row "CWD" "$CWD_ARG"
     fi
     _row "Sandbox's HOME dir" "$OUT/homedir"
-    _row "qsub" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
+    _row "qsub" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — qsub is allowed; jobs escape the sandbox")"
     [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && _row "host TMPDIR" "$TMPDIR   (read-write)"
     if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
       _row "mounted" "read-only: ${SANDBOX_SITE_BOUND[*]}"

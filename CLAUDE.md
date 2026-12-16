@@ -31,7 +31,8 @@ compute node with `$NSLOTS` set.
 it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is sourced shell,
 **always named, never discovered**, because it is code that would run with the user's
 credentials. `--workdir` is the writable workspace *and* the cwd (`--work` + `--cwd`). The
-config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables:
+config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables (an
+**internal** channel to `lib/` and to the child gate; see below):
 agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the private
 `$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential (`TOKEN_FILE`
 read into its own environment and passed by name, never a flag; `verify` does not read it),
@@ -40,12 +41,24 @@ flags — forwarding the raw flags would source the config a second time and cou
 with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
 with `readlink -f`, so a symlink works (it used to be the documented failure).
 
+**The environment is not an interface.** The config is the main way to set things and flags are for
+one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`, `AUTOBIND_DIRS`,
+`VERBOSE`, `RO_BINDS`, `PASS_ENV`, ... each with a flag where a one-off makes sense). `scc-sandbox`
+**unsets any `SANDBOX_*` variable it inherits** (warning with the names) before reading anything, so
+a stray one in a user's shell cannot silently change a run. The `SANDBOX_*` variables that `lib/`
+reads still exist, but only as the internal channel the launcher fills from the config and flags.
+The one exception is the gate: `run` calls `scc-sandbox verify` as a direct child with
+`_SBX_PARENT=$$` and the child honors the inherited variables only if that equals its `$PPID`
+(a spoofed value does not match). Do not add a user-facing environment variable; add a config key.
+Combining rules: a single value is flag > config; a list is config + flags; a switch is on if
+either turns it on.
+
 **The sandbox mounts no site directories by default** — only the image, the workspace, the private
-`$HOME`; the host's `/tmp` is never bound and its `$TMPDIR` only with `--host-tmpdir` / `HOST_TMPDIR=1` / `SANDBOX_HOST_TMPDIR`
-(refused if `$TMPDIR` is `/tmp` itself; the software-test workload passes it for build scratch). `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
+`$HOME`; the host's `/tmp` is never bound and its `$TMPDIR` only with `--host-tmpdir` / `HOST_TMPDIR=1`
+(refused if `$TMPDIR` is `/tmp` itself; the software-test workload passes it for build scratch). `RO_DIRS` / `--ro-dir` opts them in read-only,
 and `@scc` is the SCC's standard list. `--lmod` (`LMOD=1`) is the minimal pair for the `module` command: `/usr/local` + `/share`, measured sufficient (1180 modules listed, `fftw` found). The software-test workload passes `--ro-dir @scc`. If the
 run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
-added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript. `--cwd`
+added to the masks (internally `SANDBOX_BLIND_EXTRA`), or the second run could read the first's transcript. `--cwd`
 sets `SANDBOX_START_DIR` → `singularity --pwd` (run only, deliberately not applied to the gate,
 whose workspace differs), and `--shell --cmd STR` runs a live, uncaptured command, which is how
 an interactive agent starts.
@@ -80,7 +93,7 @@ through the `scc-sandbox` CLI:
   and reported *unknown*, prior version readable, `cases/` masked. Emits `check`/`expect`.
 - **`cases/*.env`** — sourced shell: `IMAGE`, `PKG_ROOT`, `PKG`, `VER`, `PRIOR_VER`,
   optional `EXPECT_BIN` and `BLIND_PATHS=()`. **Optional**: a run works without one given
-  `--image`/`SANDBOX_IMAGE`, blinding nothing and verifying everything else — and the
+  `--image`, blinding nothing and verifying everything else — and the
   no-case path *says* it blinded nothing. Empty `PKG`/`VER` are a live input:
   `"$PKG_ROOT/$PKG/$VER"` collapses to `"$PKG_ROOT//"`, which exists, so an unguarded `-d`
   test masks the entire package tree while the gate reports a clean blind. The core cannot
@@ -131,7 +144,7 @@ Two consequences that are easy to break:
   and live outside the harness tree.
 
 Section 6 also **auto-discovers** an agent's instruction directory in the launch
-directory (`SANDBOX_AUTOBIND_DIRS`, default `.claude`) and binds each populated
+directory (`AUTOBIND_DIRS`, default `.claude`) and binds each populated
 subdirectory under the private `$HOME`. Subdirectories only: binding the config parent
 read-only would stop the agent writing its own state, which is the transcript you were
 trying to collect. Keeping the mechanism generic and the agent name in a default value
@@ -144,7 +157,7 @@ route was measured to log in (`claude -p` and the interactive TUI, no credential
 no remaining use, so it was removed rather than kept as a hole. Do not re-add a bind of a real-home
 file without a new reason.
 
-`SANDBOX_PASS_ENV` is the route for a credential: names of variables to let through
+`PASS_ENV` / `TOKEN_FILE` is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
 `-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
 a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
 `ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
@@ -186,7 +199,7 @@ ST=workloads/software-test/software-test.sh; C=workloads/software-test/cases/fft
 $ST verify $C                                    # the gate with the software-test checks
 $ST run    $C --shell                            # interactive, inside the sandbox
 $ST run    $C --agent-cmd '…'                    # scripted; output captured to $OUT
-SANDBOX_VERBOSE=1 $ST verify $C                  # restore Singularity INFO/WARNING
+$ST verify $C --verbose                          # restore Singularity INFO/WARNING
 shellcheck scc-sandbox lib/*.sh workloads/software-test/*.sh   # sources carry shellcheck directives; not installed by default
 ```
 
@@ -212,7 +225,7 @@ These came out of building it, usually the hard way.
   materialised in it).
 - **Masking is not subtraction.** A mask only shadows a path *nested under* a bound
   one. Against an identical destination Singularity keeps the FIRST bind and drops the
-  later one silently, so anything in `SANDBOX_RO_DIRS` that must be hidden has to be
+  later one silently, so anything in `RO_DIRS` that must be hidden has to be
   omitted from that list instead — measured four ways when the SGE spool stayed
   readable with a mask sitting in the argv doing nothing. Before adding a mask, check
   whether its target is its own bind destination.
@@ -256,14 +269,14 @@ These came out of building it, usually the hard way.
    against CentOS 7 libraries, *not* the setuid restriction that blocks containers
    under bwrap. `starter-suid` is setuid on the host. Retest on the alma8 image before
    concluding either way; it is the main capability this backend might add.
-4. **`SANDBOX_RO_BINDS` is unchecked.** Optional and per-agent, so a typo in a source
+4. **`RO_BINDS` is unchecked.** Optional and per-agent, so a typo in a source
    path fails silently. An assertion that each `src` exists would be cheap.
 5. **BU-specific by construction, and now deliberately so.** The core is named
    `scc-sandbox`; the site bind list (`@scc`) is opt-in through
-   `SANDBOX_RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
+   `RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
-6. **Interactive login with `SANDBOX_PASS_ENV` works** (the maintainer ran the TUI with a real
+6. **Interactive login with `TOKEN_FILE` / `PASS_ENV` works** (the maintainer ran the TUI with a real
    token, no credential file and no seed). It shows the theme picker on each run, because the home
    is clean by design.
 
@@ -288,7 +301,7 @@ These came out of building it, usually the hard way.
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
   singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
   from its model API, so using it needs a host-side proxy reachable from inside. The
-  network therefore stays open and a credential passed in (`SANDBOX_PASS_ENV`) can be exfiltrated; the README states this under Known limits.
+  network therefore stays open and a credential passed in (`TOKEN_FILE` / `PASS_ENV`) can be exfiltrated; the README states this under Known limits.
 - **Ideas from Anthropic's secure-deployment guide that were considered and not built**
   (the page's container recipe is Docker; this is Singularity on a shared node with no
   root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd
@@ -303,6 +316,10 @@ These came out of building it, usually the hard way.
 - **Case files in `cases/` at the root** (kept via a symlink or left in place) were
   declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
   now `workloads/software-test/cases/fftw-3.3.8.env`. `software-test.sh` takes a case at any path.
+- **`SANDBOX_*` environment variables as a user interface** were removed by the maintainer in
+  favour of the config plus flags; `SANDBOX_AGENT_DIR` (redundant with `AGENT_BIN`/`RO_BINDS`),
+  `SANDBOX_IMAGE`, `SANDBOX_PROC_HEADROOM` (now fixed at 2048) and the rest no longer work from the
+  shell. The ambient ones are ignored with a warning.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
   read-write, which is right for interactive work and wrong for a sandbox. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.

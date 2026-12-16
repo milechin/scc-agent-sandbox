@@ -262,7 +262,7 @@ sandbox_verify() {
     printf '  note  %-46s %s\n' "qsub on PATH" "$(g qsubpath)"
     printf '  note  %-46s %s\n' "qsub -verify says" "$(g qsubrun)"
   else
-    printf '  WARN  %-46s %s\n' "BATCH SUBMISSION ALLOWED" "SANDBOX_ALLOW_BATCH is set"
+    printf '  WARN  %-46s %s\n' "BATCH SUBMISSION ALLOWED" "ALLOW_QSUB / --allow-qsub is set"
     printf '        %s\n' "This run is NOT contained and NOT blinded: a submitted job runs on" \
                            "the host as $USER, can write /share, and sees the unmasked target."
   fi
@@ -297,7 +297,7 @@ sandbox_verify() {
   if [ -n "${SANDBOX_NPROC_LIMIT:-}" ] && [ "$SANDBOX_NPROC_LIMIT" != unlimited ]; then
     gate_check "process cap reaches the sandbox (ulimit -u)" "$SANDBOX_NPROC_LIMIT" "$(g nproc)"
   else
-    printf '  note  %-46s %s\n' "process cap" "OFF (SANDBOX_MAX_PROCS=0) — a fork loop is uncapped"
+    printf '  note  %-46s %s\n' "process cap" "OFF (MAX_PROCS=0) — a fork loop is uncapped"
   fi
   if [ "${#SANDBOX_PASS_ENV_SET[@]}" -gt 0 ]; then
     gate_check "passed env vars set inside (${SANDBOX_PASS_ENV_SET[*]})" "${#SANDBOX_PASS_ENV_SET[@]}" "$(g passenv)"

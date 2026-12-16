@@ -6,7 +6,7 @@
 #
 #   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
 
-# The Singularity image (or give --image, or set SANDBOX_IMAGE).
+# The Singularity image (or give --image for one run).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 
 # The agent. AGENT_BIN is bound into the sandbox read-only (the sandbox replaces your real $HOME,
@@ -62,6 +62,23 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 # Also bind the host's $TMPDIR (the node's per-job scratch) read-write, for work that needs more
 # than the private /tmp (a per-run directory on the run directory's disk). The host's /tmp is never bound. Named HOST_TMPDIR, not TMPDIR.
 #HOST_TMPDIR=1
+
+# Batch submission (qsub). BLOCKED by default. Turning it on breaks containment: a submitted job
+# runs on the host as you, OUTSIDE every mask, so the agent could write anywhere you can and read
+# what was hidden. It mounts /usr/local and /var/spool/sge. Leave it off unless submitting jobs
+# is exactly what is being tested.
+#ALLOW_QSUB=1
+
+# Cap on tasks you may run on the node, threads included (a ceiling on a runaway fork loop).
+# Default: what you already have plus 2048. 0 turns the cap off.
+#MAX_PROCS=4096
+
+# Instruction directories to look for in the directory you start from and mount read-only under
+# the sandbox's home. Default ( .claude ); ( ) switches it off.
+#AUTOBIND_DIRS=( .claude )
+
+# Show Singularity's own INFO/WARNING output, for diagnosing a failed start.
+#VERBOSE=1
 
 # The project directory: writable, and where the agent starts. --workdir overrides it.
 #WORKDIR=code

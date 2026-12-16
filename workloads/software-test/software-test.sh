@@ -64,10 +64,10 @@ if [ -n "$CASE" ]; then
   . "$CASE"
 fi
 
-# Flags win over the case, which wins over the environment. --image over a case lets an
+# Flags win over the case. --image over a case lets an
 # existing case be re-run against another image without editing it.
-IMAGE=${A_IMAGE:-${IMAGE:-${SANDBOX_IMAGE:-}}}
-[ -n "$IMAGE" ] || die "no image: give a case file that sets IMAGE, or --image <file> / SANDBOX_IMAGE"
+IMAGE=${A_IMAGE:-${IMAGE:-}}
+[ -n "$IMAGE" ] || die "no image: give a case file that sets IMAGE, or --image <file>"
 PKG_ROOT=${A_PKG_ROOT:-${PKG_ROOT:-/share/pkg.8}}
 PKG=${A_PKG:-${PKG:-}}; VER=${A_VER:-${VER:-}}
 PRIOR_VER=${A_PRIOR:-${PRIOR_VER:-}}; EXPECT_BIN=${A_EXPECT:-${EXPECT_BIN:-}}

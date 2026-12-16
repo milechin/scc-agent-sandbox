@@ -91,7 +91,7 @@ Nothing is on unless you ask.
 | specific shared drives | `RO_DIRS=( /projectnb/myproj )` / `--ro-dir DIR` | those directories, read-only, and everything under them that you can read |
 | **all** the SCC's shared drives | `RO_DIRS=( @scc )` / `--ro-dir @scc` | `/share`, `/project*`, `/rproject*`, `/restricted`, `/net`, `/ad`, `/usr1`–`/usr4`, `/usr/local`, all read-only |
 | more scratch space | `HOST_TMPDIR=1` / `--host-tmpdir` | your node's `$TMPDIR`, **read-write** (never the host's `/tmp`) |
-| `qsub` | `SANDBOX_ALLOW_BATCH=1` in the environment, with `@scc` | see below |
+| `qsub` | `ALLOW_QSUB=1` / `--allow-qsub` | see below |
 
 ```bash
 # scc-sandbox.conf: start from the most restricted sandbox, then uncomment what you need
@@ -111,42 +111,23 @@ mask, so with it on the agent can write anywhere you can and read what was hidde
 prints a warning and `run.meta` records `batch_blocked=0`. Whether a live `qsub` works from the
 CentOS 7 image is untested: its SGE clients fail to load their libraries there.
 
-### 4. Three ways to set a setting
+### 4. Config first, flags for one-off changes
 
-A setting can come from the **config file**, a **flag**, or an **environment variable**. They
-are meant to line up, and the table shows where each exists (`—` means not available there):
+The config file is the main interface: put a project's settings there once. Flags change one
+run without editing the file (`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, …). Every
+setting has a config key; the [settings reference](#settings-reference) lists each key with its
+flag. **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
+ignored, with a warning, so a stray one cannot change a run. (A variable you *name* as a
+credential, with `PASS_ENV` or `--pass-env`, is passed in by name; that is a different thing.)
 
-| setting | config | flag | environment |
-|---|---|---|---|
-| image | `IMAGE` | `--image` | `SANDBOX_IMAGE` |
-| project directory | `WORKDIR` | `--workdir` | — |
-| run name | `NAME` | `--name` | — |
-| agent binary | `AGENT_BIN` | — | `SANDBOX_AGENT_DIR` (a whole directory) |
-| what to run | `AGENT_CMD` | `--cmd`, `--shell` | — |
-| credential | `TOKEN_FILE`, `TOKEN_ENV`, `PASS_ENV` | — | `SANDBOX_PASS_ENV` |
-| module command | `LMOD=1` | `--lmod` | — |
-| read-only drives | `RO_DIRS` | `--ro-dir` | `SANDBOX_RO_DIRS` |
-| hide paths | `MASKS` | `--mask` | — |
-| plain variables | `SETENV` | `--setenv` | — |
-| extra read-only binds | `RO_BINDS` | — | `SANDBOX_RO_BINDS` |
-| host `$TMPDIR` | `HOST_TMPDIR=1` | `--host-tmpdir` | `SANDBOX_HOST_TMPDIR` |
-| allow `qsub` | — | — | `SANDBOX_ALLOW_BATCH=1` |
-| process cap, verbosity, answer-key paths, instruction dirs | — | — | `SANDBOX_MAX_PROCS`, `SANDBOX_PROC_HEADROOM`, `SANDBOX_VERBOSE`, `SANDBOX_BLIND_EXTRA`, `SANDBOX_AUTOBIND_*` |
+How a flag and the config combine:
 
-The config's names are the environment variable's name without the `SANDBOX_` prefix, except
-that the config uses lists where an environment variable can only hold a string. How they
-combine:
-
-- **A single value** (image, project directory, name): a flag beats the config, which beats the
-  environment.
-- **A list** (`RO_DIRS`, `MASKS`, `SETENV`): the config and the flags **add up**. If either gives
-  any `RO_DIRS`, an environment `SANDBOX_RO_DIRS` is replaced, not extended.
-- **An on/off switch** (`LMOD`, `HOST_TMPDIR`): on if any layer that has it turns it on.
+- **A single value** (`IMAGE`, `WORKDIR`, `NAME`, `MAX_PROCS`): the flag replaces the config.
+- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`, `PASS_ENV`): the flags are **added** to
+  the config's.
+- **An on/off switch** (`LMOD`, `HOST_TMPDIR`, `ALLOW_QSUB`, `VERBOSE`): on if either turns it on.
 - Relative paths in the config are relative to the config's directory; on the command line, to
   where you are.
-
-For a normal project, use the config and a `--workdir`. Flags are for a one-off change, and
-the environment is for the few settings that have no config key.
 
 ## Without a config: flags only
 
@@ -194,7 +175,7 @@ Three steps, all in [docs/claude-code.md](docs/claude-code.md):
 
 That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
 purpose, so the TUI shows its first-run setup screens on each run. Without a config, the same
-is done with `SANDBOX_AGENT_DIR` / `SANDBOX_RO_BINDS` and `SANDBOX_PASS_ENV`; the page shows how.
+is done with flags (`--ro-bind`, `--pass-env`); the page shows how.
 
 ### Where to clone it, and where to run it from
 
@@ -254,53 +235,42 @@ keeps the guarantee intact: **it passes flags and never composes an argv.** `run
 
 ---
 
-## Configuration
+## Settings reference
 
-Flags on `scc-sandbox` (`--ro-dir`, `--mask`, `--setenv`, `--probe`, `--probe-env`, `--meta`
-and `--note` repeat):
+One row per setting: the **config key**, and the **flag** that changes it for a single run (`—`
+means there is no flag). Lists are written `KEY=( a b )` in the config and repeat as a flag.
 
-| flag | effect |
-|---|---|
-| `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
-| `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the writable workspace, and where the agent starts |
-| `--host-tmpdir` | also bind the host's `$TMPDIR` (the node's job scratch) read-write, for work that wants the node's local scratch disk rather than the private `/tmp` (which lives on the run directory's disk). The host's `/tmp` is never bound, and a `$TMPDIR` that *is* `/tmp` is refused. Config: `HOST_TMPDIR=1`; environment: `SANDBOX_HOST_TMPDIR=1` |
-| `--lmod` | make `module` work inside: mounts `/usr/local` (Lmod and its profile) and `/share` (module files and package trees) read-only, and nothing else. Config: `LMOD=1`. Included in `@scc`, and repeats are dropped. The image's own `/usr/local` is replaced by the host's, and the image needs `/bin/lua` (the ubuntu 18.04 image has none) |
-| `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
-| `--image FILE` | the image; or `SANDBOX_IMAGE` |
-| `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |
-| `--shell` with `--cmd STR` | `run`: STR runs attached to your terminal (an interactive agent) instead of a bare shell. `--cmd` alone is scripted and captured |
-| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the writable workspace (default `$OUT/work`), and the label used in the default directory name |
-| `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
-| `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](docs/how-it-works.md)) |
-| `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
-| `--probe FILE` | extra gate checks, run inside the same container instance. See [Writing a workload](#writing-a-workload) |
-| `--probe-env K=V` | a variable for the probes **only**; the real run does not see it |
-| `--meta K=V`, `--note TEXT` | an extra `run.meta` line; an extra line in the gate header and the shell banner |
-
-Environment, all optional:
-
-| variable | effect |
-|---|---|
-| `SANDBOX_AGENT_DIR` | bound read-only so the agent exists inside; its `bin/` goes on `PATH` |
-| `SANDBOX_RO_BINDS` | extra read-only binds, **one `src:dst` per line** |
-| `SANDBOX_VERBOSE=1` | restore Singularity's INFO/WARNING output when diagnosing |
-| `SANDBOX_IMAGE` | the image when `--image` is not given |
-| `SANDBOX_RO_DIRS` | the site directories to mount read-only; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`); `@scc` is the SCC's standard list. Every entry gets its `:ro` bind, nested mounts included. **Unset or empty means none**: only the image, workspace and private home are mounted. `--ro-dir` and the config's `RO_DIRS` fill it |
-| `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
-| `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
-| `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
-| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [docs](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment) |
-| `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
-| `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
-| `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
+| config key | flag | effect |
+|---|---|---|
+| `IMAGE` | `--image FILE` | the Singularity image |
+| `WORKDIR` | `--workdir DIR` | the project: the writable workspace and where the agent starts (`--work DIR --cwd DIR`) |
+| `NAME` | `--name NAME` | label used in the default run-directory name |
+| `AGENT_BIN` | — | the agent binary: bound in read-only and put on the sandbox's `PATH` |
+| `AGENT_CMD` | `--cmd STR` | what runs when you give neither `--cmd` nor `--shell` |
+| `TOKEN_FILE`, `TOKEN_ENV` | — | a mode-600 file read into the launcher's environment at launch and passed in by name, as `TOKEN_ENV` (default `CLAUDE_CODE_OAUTH_TOKEN`) |
+| `PASS_ENV` | `--pass-env NAME` | variables already in your environment to pass in, by name |
+| `LMOD=1` | `--lmod` | the `module` command: `/usr/local` and `/share`, read-only |
+| `RO_DIRS` | `--ro-dir PATH` | site directories to mount read-only, nested mounts included; `@scc` is the SCC's standard list |
+| `RO_BINDS` | `--ro-bind SRC:DST` | an extra read-only bind |
+| `HOST_TMPDIR=1` | `--host-tmpdir` | also bind the node's `$TMPDIR` read-write (never the host's `/tmp`; refused if `$TMPDIR` is `/tmp`) |
+| `MASKS` | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it, applied last. An absent path is skipped and reported; a path that *is* a mounted drive is a gate failure (see [How it works](docs/how-it-works.md)) |
+| `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `TOKEN_FILE` / `PASS_ENV` |
+| `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see section 3 |
+| `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
+| `AUTOBIND_DIRS` | — | instruction directory names to look for in the launch directory; default `( .claude )`, `( )` disables |
+| `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
+| — | `--config FILE` | the config to use. Always named, never discovered |
+| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | `run`: a bare shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
+| — | `--out DIR`, `--work DIR`, `--cwd DIR` | `run`: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
+| — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |
 
 ### `--ro-dir` and `@scc`: which site directories are mounted
 
 By default none are. `--ro-dir PATH` (or `RO_DIRS` in a config) mounts `PATH` read-only, with any
 filesystems mounted beneath it. `@scc` is not a path and not an environment variable: it is a
 literal keyword that `scc-sandbox` replaces with the SCC's standard list, so you need not type
-it out. It works anywhere a directory is accepted (`--ro-dir @scc`, `RO_DIRS=( @scc )`, or a
-line of `SANDBOX_RO_DIRS`) and mixes with ordinary paths: `--ro-dir @scc --ro-dir /other/dir`.
+it out. It works in `--ro-dir @scc` and `RO_DIRS=( @scc )`, and mixes with ordinary paths:
+`--ro-dir @scc --ro-dir /other/dir`.
 
 ```
 /share  /usr1 /usr2 /usr3 /usr4  /var/spool/sge  /project  /projectnb  /projectnb2
@@ -308,7 +278,7 @@ line of `SANDBOX_RO_DIRS`) and mixes with ordinary paths: `--ro-dir @scc --ro-di
 ```
 
 One entry is never mounted: `/var/spool/sge`, the batch-system spool. It is in the list but
-skipped unless `SANDBOX_ALLOW_BATCH=1`, so jobs cannot be submitted. A directory that does
+skipped unless `ALLOW_QSUB` is set, so jobs cannot be submitted. A directory that does
 not exist on the host is skipped too. The list is `_SANDBOX_SCC_DIRS` in `lib/sandbox.sh`, and
 `scc-sandbox.conf.example` shows it commented out so you can keep only what you need.
 
@@ -317,20 +287,15 @@ example in [Without a config](#without-a-config-flags-only), `--ro-dir @scc` mou
 and `--mask /share/some/dir` hides a directory inside it. Without the mount, the mask has
 nothing to sit on and is skipped.
 
-`SANDBOX_RO_BINDS` and `SANDBOX_RO_DIRS` are **strings, not arrays** — bash arrays cannot be exported, so
-an array set in your shell silently never arrives and the binds vanish without error.
-
 ### Per-agent settings and credentials
 
-- **`SANDBOX_BLIND_EXTRA`** masks paths that belong to the *agent*, not the task — above all its
-  own `sandbox_files/`, so run N+1 cannot read run N's transcript (done for you when the run
-  directory lies inside `--workdir`). `--mask` is for the task's answer surfaces.
+- **An agent's own prior runs** are an answer key: its `sandbox_files/` is masked for you when
+  the run directory lies inside `--workdir`, and any other path of that kind goes in `MASKS`.
 - **Instructions are found automatically:** run from a directory with a `.claude/` and each
   populated subdirectory (`skills`, `agents`, …) is mounted read-only under the private
-  `$HOME`. `SANDBOX_AUTOBIND_DIRS` renames or disables it.
-- **A credential** goes through `SANDBOX_PASS_ENV` (names only; the value is never on a command
-  line, in `ps`, `argv.txt` or `run.meta`). Keep the token in a mode-600 file and let
-  `TOKEN_FILE` read it at launch.
+  `$HOME`. `AUTOBIND_DIRS` renames or disables it.
+- **A credential** goes in by name (`TOKEN_FILE` or `PASS_ENV`); the value is never on a command
+  line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 
 Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/agent-settings.md).
 

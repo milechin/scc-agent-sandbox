@@ -68,7 +68,7 @@ Do not read the pilot as proof the block works: the SGE clients there are alma8
 binaries that already fail with `libssl.so.1.1: cannot open shared object file`, the
 same accident as the nested-Singularity finding. The gate therefore asserts the *mask*,
 not the outcome, and this needs retesting on the alma8 image where the clients run.
-`SANDBOX_ALLOW_BATCH=1` lifts the block for the case where submission is the behaviour
+`ALLOW_QSUB=1` (or `--allow-qsub`) lifts the block for the case where submission is the behaviour
 under test; the gate prints `WARN BATCH SUBMISSION ALLOWED` and `run.meta` records
 `batch_blocked=0`.
 

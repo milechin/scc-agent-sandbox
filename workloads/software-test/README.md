@@ -96,7 +96,7 @@ workloads/software-test/software-test.sh verify --image /share/singularity/image
 workloads/software-test/software-test.sh run    --image /share/singularity/images/files/scc-centos7-2023-06-01.simg --shell
 ```
 
-The image normally comes from the case, so give it with `--image` or `SANDBOX_IMAGE`;
+The image normally comes from the case, so give it with `--image`;
 `--image` also overrides a case, to re-run one against another image without editing
 it. Results land in `sandbox_files/no-case-<stamp>/`, `run.meta` records
 `case=<none — nothing blinded>`, and the gate prints *no case file — nothing is
@@ -106,7 +106,7 @@ empty section reads like a pass.
 Everything else is unchanged: the agent settings above all still apply, `PKG_ROOT`
 falls back to `/share/pkg.8` for the read-only check (override it in the environment
 for a `pkg.7` image), and `BLIND_PATHS` has no case file to live in — use
-`--blind-path` or `SANDBOX_BLIND_EXTRA` for any answer surface you still want hidden.
+`--blind-path` (or `MASKS` in your config) for any answer surface you still want hidden.
 
 ---
 
@@ -135,7 +135,7 @@ gets a clean answer.
 
 `BLIND_PATHS` in a case is for answer surfaces belonging to the **target** (a notes archive
 about fftw, a scratch copy of the recipe). Ones belonging to the **agent** go in
-`SANDBOX_BLIND_EXTRA`, set by whoever launches it — see the main README.
+`MASKS` in the launcher's config — see the main README.
 
 The package-version guard lives here, not in the core: `--mask` is only passed when `PKG`
 and `VER` are both non-empty and the directory exists. Otherwise `"$PKG_ROOT//"` would be

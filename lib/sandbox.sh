@@ -299,17 +299,8 @@ build_sandbox_args() {
   fi
 
   # ---- 6. agent runtime --------------------------------------------------
-  # Set by the caller: what to bind so the agent binary exists inside. Optional -- an
-  # agent that needs nothing extra still works. Its state needs no plumbing: it lands
-  # in $out/homedir because that is $HOME.
-  if [ -n "${SANDBOX_AGENT_DIR:-}" ] && [ -d "$SANDBOX_AGENT_DIR" ]; then
-    SANDBOX_ARGS+=( --bind "$SANDBOX_AGENT_DIR:$SANDBOX_AGENT_DIR:ro" )
-    # Binding the agent in is not enough to make it runnable: `-e` gives the container
-    # its own PATH, so a binary under $HOME/.local/bin is present but "command not
-    # found". Prepend its bin/ if there is one.
-    [ -d "$SANDBOX_AGENT_DIR/bin" ] && \
-      SANDBOX_ENV+=( "SINGULARITYENV_PREPEND_PATH=$SANDBOX_AGENT_DIR/bin" )
-  fi
+  # The agent binary is bound in through RO_BINDS (scc-sandbox does it for AGENT_BIN). Its state
+  # needs no plumbing: it lands in $out/homedir because that is $HOME.
 
   # Extra read-only binds, "src:dst" per entry, applied AFTER the private home so they
   # can land inside it. The reason this exists: an agent's instructions usually live in

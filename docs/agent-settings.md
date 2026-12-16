@@ -1,9 +1,10 @@
 # Per-agent settings and credentials
 
 Part of the [scc-sandbox README](../README.md). Covers keeping an agent's own prior runs out of
-its view (`SANDBOX_BLIND_EXTRA`), where it finds its instructions, and passing a credential.
+its view (`MASKS`), where it finds its instructions, and passing a credential. Settings here are
+config keys, with flags for one-off changes; environment variables are not read.
 
-## `SANDBOX_BLIND_EXTRA`: the agent's own prior runs are an answer key
+## Hiding the agent's own prior runs (`MASKS`)
 
 `$OUT` defaults to `$PWD/sandbox_files/<name>-<stamp>/`, so an agent launched from its own
 repository accumulates its history there — and that directory is under `/projectnb`,
@@ -12,13 +13,15 @@ it can read the last one's `run.meta` and `argv.txt` (for the software-test work
 and `homedir/.claude/**/*.jsonl`, the previous attempt's full transcript. The same goes
 for a second test harness in that repo and its `cases/`.
 
-`lib/sandbox.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
-from the launch side, next to the other per-agent settings:
+`lib/sandbox.sh` masks only *itself*, so nothing in this harness knows those paths. When the run
+directory lies inside `--workdir`, `scc-sandbox` masks it for you (and says so in `run.meta`).
+Anything else of that kind, such as a second test harness, goes in the config:
 
 ```bash
-export SANDBOX_BLIND_EXTRA="$PWD/sandbox_files
-$PWD/tests"
-/path/to/scc-agent-sandbox/scc-sandbox run --image "$IMG" --shell \
+MASKS=( $CONFIG_DIR/sandbox_files $CONFIG_DIR/tests )     # in scc-sandbox.conf
+```
+```bash
+scc-sandbox run --config my.conf --workdir ~/proj \
     --out /projectnb/dvm-rcs/temp/runs/my-run-$(date +%Y%m%d-%H%M%S)
 ```
 
@@ -28,11 +31,11 @@ inside `$PWD/sandbox_files` would be masked along with the rest and the workspac
 back read-only. That fails loudly — the gate's "workspace is writable" check flips to
 `ro` and the run refuses to start — but the fix is to put `--out` elsewhere, as above.
 
-Why this is an environment variable and not a `--mask` in a workload: a workload describes
-its *task* (for software-test, a package) and has to stay reusable against anyone's agent,
-so one particular checkout's path does not belong in it. `--mask` (and `BLIND_PATHS` in a
-software-test case) is for answer surfaces belonging to the **task**;
-`SANDBOX_BLIND_EXTRA` is for ones belonging to the **agent**.
+Why this belongs in the launcher's config and not in a workload: a workload describes its *task*
+(for software-test, a package) and has to stay reusable against anyone's agent, so one
+particular checkout's path does not belong in it. A workload's `--mask` (and `BLIND_PATHS` in a
+software-test case) is for answer surfaces belonging to the **task**; the `MASKS` in your config
+are for ones belonging to the **agent**.
 
 A mask whose source does not exist is skipped, since an absent path is legitimate on a
 host that lacks it — but never silently: the gate prints `requested mask absent, NOT
@@ -49,7 +52,7 @@ the matching place under the private `$HOME`:
 ./.claude/agents  ->  $HOME/.claude/agents   (read-only)
 ```
 
-So `cd <agent repo>; scc-sandbox run --image "$IMG" --shell` needs no configuration: the agent
+So `cd <agent repo>; scc-sandbox run --config my.conf` needs nothing extra: the agent
 finds its instructions at user scope from any working directory. The banner lists what
 was picked up, and `run.meta` records it as `autobound=`.
 
@@ -61,20 +64,21 @@ as `settings.json` or `CLAUDE.md` are skipped too: they are project-scope, and b
 them at user scope changes their meaning. **Empty subdirectories** are skipped, as the
 bind would provide nothing.
 
-Set `SANDBOX_AUTOBIND_DIRS` to another name for a non-Claude agent, or to the empty
-string to switch the mechanism off.
+Set `AUTOBIND_DIRS` in the config to another name for a non-Claude agent (`AUTOBIND_DIRS=( .myagent )`),
+or to `( )` to switch the mechanism off.
 
-## `SANDBOX_PASS_ENV`: a credential by environment
+## Passing a credential by name
 
 ```bash
-claude setup-token                                  # once, interactive: prints a token
-export CLAUDE_CODE_OAUTH_TOKEN=...                  # in the launching shell
-export SANDBOX_PASS_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-./scc-sandbox run --image "$IMG" --cmd 'claude -p "…"'
+# scc-sandbox.conf: the token lives in a mode-600 file, read at launch and passed in by name
+TOKEN_FILE=$HOME/.config/claude/claude-oauth-token     # (TOKEN_ENV defaults to CLAUDE_CODE_OAUTH_TOKEN)
+# or a variable already in your shell:
+#PASS_ENV=( ANTHROPIC_API_KEY )
 ```
 
-Names, space-separated; each one that is set in your shell is forwarded through the
-`-e` clean environment. Opt-in, no default.
+For a one-off, `--pass-env NAME` passes a variable that is set in your shell (the *name* goes on
+the command line, never the value). Each name that is set is forwarded through the `-e` clean
+environment. Opt-in, no default.
 
 **Why the value is exported rather than put on the command line.** The sandbox's
 environment is handed over as arguments to `env`, and an argument is visible to every
@@ -104,7 +108,7 @@ no credential file bound, both `claude -p` and the interactive TUI log in inside
 sandbox (the TUI shows its first-run setup screens, since the home is clean).
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
-`~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
+`~/.config/claude/claude-oauth-token`, read into the launcher's environment only at launch. The
 sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
 read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.
@@ -112,13 +116,11 @@ the variable outranks your saved `/login` and would change your normal Claude se
 **The manual version.** The shell starts in `$HOME`, not your repo,
 so a project-scope agent finds nothing until you `cd` — and every repo path is
 read-only inside, so it would then be working somewhere it cannot write. Mounting the
-instructions into the private home avoids both:
+instructions into the private home avoids both (this is what the automatic version above does):
 
 ```bash
-R=/path/to/your/repo
-export SANDBOX_RO_BINDS="$R/.claude/skills:$HOME/.claude/skills
-$R/.claude/agents:$HOME/.claude/agents
-$R/.claude/references:$HOME/.claude/references"
+RO_BINDS=( "$R/.claude/skills:$HOME/.claude/skills"        # in the config, one entry each
+           "$R/.claude/agents:$HOME/.claude/agents" )
 ```
 
 They are then found from any cwd, leaving the writable workspace free to work in.
