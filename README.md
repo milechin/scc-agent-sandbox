@@ -99,11 +99,41 @@ A shell banner names the paths:
 Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
 software-install agent, use the workload: `workloads/software-test/README.md`.
 
-### Run an agent instead of a shell
+### Run Claude Code in the jail
 
-An agent needs three things inside: its **binary**, its **credential**, and its
-**instructions** (for Claude Code, `.claude/` in the directory you start from, mounted
-automatically). **With a config, the first two are two lines** and nothing needs exporting:
+This section is specific to Claude Code; the core itself is agent-agnostic (see the end of
+the section for another agent). Claude Code needs three things inside: its **binary**, its
+**credential**, and its **instructions** (`.claude/` in the directory you start from, mounted
+automatically).
+
+#### 1. Create a subscription token (once)
+
+Needs a Claude subscription. A subscription does not give you an API key, but it
+can give you a long-lived OAuth token meant for scripts:
+
+```bash
+claude setup-token        # interactive: sign in in the browser; it prints a token once
+```
+
+Copy the token it prints (about one year's validity) and store it in a mode-600 file in your
+real home, without it passing through a command line or your shell history:
+
+```bash
+umask 077; mkdir -p ~/.config/claude
+read -rsp 'Paste token: ' T; echo; printf %s "$T" > ~/.config/claude/claude-oauth-token; unset T
+chmod 600 ~/.config/claude/claude-oauth-token
+```
+
+Do **not** `export` it from `~/.bashrc`: the variable outranks your saved `/login`, so it would
+change your ordinary Claude sessions. The jail replaces `$HOME`, so the agent cannot see this
+file; `TOKEN_FILE` (below) reads it only at launch. The token is a credential the agent holds
+while it runs and the network is open, so see
+[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for what that does and
+does not protect.
+
+#### 2. Run it
+
+**With a config, the binary and credential are two lines** and nothing needs exporting:
 
 ```bash
 AGENT_BIN=$HOME/.local/bin/claude                    # the binary, bound in and put on PATH
@@ -370,7 +400,7 @@ string to switch the mechanism off.
 
 Individual files placed in the private home, one `src:dst` per line, `dst` relative to
 `$HOME`. The case it exists for is a **credential** — see
-[Run an agent instead of a shell](#run-an-agent-instead-of-a-shell) for the Claude Code
+[Run Claude Code in the jail](#run-claude-code-in-the-jail) for the Claude Code
 recipe. Opt-in with no default: nothing that moves a credential should happen because
 someone ran from a particular directory. `run.meta` records the *paths* placed this way
 as `home_files=`, never their contents.
