@@ -65,6 +65,14 @@ sandbox_site_dirs() {
     if [ "$line" = @scc ]; then SANDBOX_SITE_DIRS+=( "${_SANDBOX_SCC_DIRS[@]}" )
     else                        SANDBOX_SITE_DIRS+=( "${line%/}" ); fi
   done <<< "${SANDBOX_RO_DIRS:-}"
+  # Drop repeats (first wins), so `--lmod --ro-dir @scc` does not bind /usr/local twice.
+  local d seen=" " out=()
+  for d in "${SANDBOX_SITE_DIRS[@]:-}"; do
+    [ -n "$d" ] || continue
+    case "$seen" in *" $d "*) continue ;; esac
+    seen+="$d "; out+=( "$d" )
+  done
+  SANDBOX_SITE_DIRS=( "${out[@]:-}" )
 }
 
 # apply_sandbox_limits — cap how many processes the sandbox can create. Call it in the

@@ -43,7 +43,7 @@ with `readlink -f`, so a symlink works (it used to be the documented failure).
 **The sandbox mounts no site directories by default** — only the image, the workspace, the private
 `$HOME`; the host's `/tmp` is never bound and its `$TMPDIR` only with `--host-tmpdir` / `HOST_TMPDIR=1` / `SANDBOX_HOST_TMPDIR`
 (refused if `$TMPDIR` is `/tmp` itself; the software-test workload passes it for build scratch). `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
-and `@scc` is the SCC's standard list. The software-test workload passes `--ro-dir @scc`. If the
+and `@scc` is the SCC's standard list. `--lmod` (`LMOD=1`) is the minimal pair for the `module` command: `/usr/local` + `/share`, measured sufficient (1180 modules listed, `fftw` found). The software-test workload passes `--ro-dir @scc`. If the
 run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
 added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript. `--cwd`
 sets `SANDBOX_START_DIR` → `singularity --pwd` (run only, deliberately not applied to the gate,

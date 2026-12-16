@@ -185,6 +185,7 @@ and `--note` repeat):
 | `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
 | `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the writable workspace, and where the agent starts |
 | `--host-tmpdir` | also bind the host's `$TMPDIR` (the node's job scratch) read-write, for work that needs more than the private 64 MB `/tmp`. The host's `/tmp` is never bound, and a `$TMPDIR` that *is* `/tmp` is refused. Config: `HOST_TMPDIR=1`; environment: `SANDBOX_HOST_TMPDIR=1` |
+| `--lmod` | make `module` work inside: mounts `/usr/local` (Lmod and its profile) and `/share` (module files and package trees) read-only, and nothing else. Config: `LMOD=1`. Included in `@scc`, and repeats are dropped. The image's own `/usr/local` is replaced by the host's, and the image needs `/bin/lua` (the ubuntu 18.04 image has none) |
 | `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
 | `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |

@@ -45,6 +45,11 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 # Not listed on purpose: /var/spool/sge. It is the batch system's spool, and a job
 # submitted from inside runs on the host outside every mask, so the sandbox leaves it out.
 
+# The `module` command (Lmod). It lives in the host's /usr/local, and the module files and
+# packages are under /share, so this mounts exactly those two, read-only. Not needed if you
+# list them in RO_DIRS above.
+#LMOD=1
+
 # Hide paths from the agent (their contents; an empty directory is bound over them).
 #MASKS=( /projectnb/myproj/answer-key )
 

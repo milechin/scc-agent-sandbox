@@ -19,6 +19,9 @@
 #   --host-tmpdir       also bind the host's $TMPDIR (the node's job scratch) read-write, for
 #                       work that needs more than the private 64 MB /tmp. The host's /tmp is
 #                       never bound. Or HOST_TMPDIR=1 in the config, or SANDBOX_HOST_TMPDIR=1.
+#   --lmod              make the `module` command work inside: mounts /usr/local (Lmod and its
+#                       profile) and /share (the module files and package trees) read-only.
+#                       Or LMOD=1 in the config. Needs nothing else; `--ro-dir @scc` includes it.
 #   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
 #   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
 #                       `ps` and argv.txt. Credentials go through TOKEN_FILE / PASS_ENV.
@@ -77,7 +80,7 @@ join_nl() { local IFS=$'\n'; printf '%s' "$*"; }
 
 A_CONFIG=""; A_WORKDIR=""; A_IMAGE=""; A_OUT=""; A_WORK=""; A_CWD=""; A_NAME=""; A_CMD=""
 SHELL_MODE=0; CMD_GIVEN=0
-A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0
+A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0
 GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -93,6 +96,7 @@ while [ $# -gt 0 ]; do
     --ro-dir)    need "$1" $#; [ -n "${2%/}" ] || die "--ro-dir '$2' is not a path"
                  A_RODIRS+=( "$2" ); shift 2 ;;
     --host-tmpdir) A_HOSTTMP=1; shift ;;
+    --lmod)      A_LMOD=1; shift ;;
     --mask)      need "$1" $#
                  # Empty or "/" would hide nothing useful or the whole container.
                  [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
@@ -115,7 +119,7 @@ done
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
 IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=()
+PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); LMOD=0
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
   [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
@@ -156,6 +160,8 @@ done
 # listed. `@scc` stands for the site's standard list (lib/sandbox.sh).
 for _d in "${RO_DIRS[@]:-}";   do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$CONFIG_DIR")" ); done
 for _d in "${A_RODIRS[@]:-}";  do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$PWD")" ); done
+# Lmod lives in the host's /usr/local and its module tree is under /share: those two, no more.
+if [ "$A_LMOD" = 1 ] || [ "${LMOD:-0}" = 1 ]; then _ro+=( /usr/local /share ); fi
 [ "${#_ro[@]}" -gt 0 ] && export SANDBOX_RO_DIRS="$(join_nl "${_ro[@]}")"
 
 # The host's $TMPDIR is opt-in: --host-tmpdir, HOST_TMPDIR=1 in the config, or the environment
