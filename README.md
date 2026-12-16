@@ -37,6 +37,9 @@ git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox
 ~/scc-agent-sandbox/install.sh        # symlinks scc-sandbox into ~/bin (or give a DIR)
 ```
 
+A symlink is enough: the command finds the clone from its real location, so the clone can live
+anywhere and `git pull` updates it.
+
 (Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the SCC.)
 
 ### 2. Make a config
@@ -60,8 +63,9 @@ scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell
 - the image, read-only;
 - your **workdir**: the only place on the shared filesystems you can write, and the directory
   the sandbox starts in;
-- a private, empty `$HOME` and a private `/tmp`, kept in the run directory
-  (`$PWD/sandbox_files/<project>-<stamp>/`; `--out` changes it);
+- a private, empty `$HOME` and a private `/tmp`, kept in the **run directory**,
+  `sandbox_files/<project>-<stamp>/` under the directory you run from (not the clone);
+  `--out DIR` puts it elsewhere;
 - **not** `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real home, the host's
   `/tmp` or your `$TMPDIR`. Host processes are hidden and `qsub` is blocked.
 
@@ -182,16 +186,6 @@ scc-sandbox --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /sh
 ```
 
 To test a software-install agent, use the workload: `workloads/software-test/README.md`.
-
-### Where results go, and symlinks
-
-`sandbox_files/<name>-<stamp>/` is written to the directory you run *from*, not the clone, so
-run from wherever the results belong. `--out <dir>` overrides the location outright. (Run from
-inside the clone and it lands in the clone's `sandbox_files/`, which is `.gitignored`.)
-
-Symlinks are fine: every script finds its real location with `readlink -f`, so `install.sh`
-(or your own `ln -s`) can put `scc-sandbox` or `software-test.sh` in `~/bin` and the clone can
-live anywhere.
 
 ---
 
