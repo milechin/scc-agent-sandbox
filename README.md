@@ -332,6 +332,29 @@ Environment, all optional:
 | `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
 | `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
 
+### `--ro-dir` and `@scc`: which site directories are mounted
+
+By default none are. `--ro-dir PATH` (or `RO_DIRS` in a config) mounts `PATH` read-only, with any
+filesystems mounted beneath it. `@scc` is not a path and not an environment variable: it is a
+literal keyword that `scc-sandbox` replaces with the SCC's standard list, so you need not type
+it out. It works anywhere a directory is accepted (`--ro-dir @scc`, `RO_DIRS=( @scc )`, or a
+line of `SANDBOX_RO_DIRS`) and mixes with ordinary paths: `--ro-dir @scc --ro-dir /other/dir`.
+
+```
+/share  /usr1 /usr2 /usr3 /usr4  /var/spool/sge  /project  /projectnb  /projectnb2
+/restricted  /rproject  /rprojectnb  /rprojectnb2  /net  /ad  /usr/local
+```
+
+One entry is never mounted: `/var/spool/sge`, the batch-system spool. It is in the list but
+skipped unless `SANDBOX_ALLOW_BATCH=1`, so jobs cannot be submitted. A directory that does
+not exist on the host is skipped too. The list is `_SANDBOX_SCC_DIRS` in `lib/sandbox.sh`, and
+`scc-sandbox.conf.example` shows it commented out so you can keep only what you need.
+
+A `--mask` has to name a path *under* a mounted directory, not the directory itself. In the
+example in [Without a config](#without-a-config-flags-only), `--ro-dir @scc` mounts `/share`
+and `--mask /share/some/dir` hides a directory inside it. Without the mount, the mask has
+nothing to sit on and is skipped.
+
 `SANDBOX_RO_BINDS` and `SANDBOX_RO_DIRS` are **strings, not arrays** — bash arrays cannot be exported, so
 an array set in your shell silently never arrives and the binds vanish without error.
 
@@ -534,9 +557,9 @@ why the gate probes with `touch`.
 
 ## How it works
 
-Everything below was measured on `singularity-ce 4.5.0-1.el8`; the gate was re-run on 4.5.1 and
-passes unchanged (14 checks bare, 17 with `--ro-dir @scc`), and each point is why
-some part of `lib/sandbox.sh` looks the way it does.
+Everything below was measured on `singularity-ce 4.5.0-1.el8` (the gate was re-run on 4.5.1 and
+passes unchanged: 14 checks bare, 17 with `--ro-dir @scc`), and each point is why some part of
+`lib/sandbox.sh` looks the way it does.
 
 **Bind order is the whole mechanism, and getting it wrong fails silently.** There is
 no `--exclude`/`--unbind` flag, so hiding a child of a bound parent means *masking* —
