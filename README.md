@@ -7,6 +7,8 @@ submission blocked, and a **gate** that proves all of it before anything runs. A
 decides what to run and what to hide.
 
 ```
+scc-agent                    the everyday launcher: --config FILE --workdir DIR; install.sh puts it on PATH
+examples/scc-agent.conf      a commented project config to copy
 scc-sandbox                  the core CLI: `verify` and `run`
 lib/jail.sh  lib/gate.sh     the jail argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
@@ -20,7 +22,47 @@ anyone's agent.
 
 ---
 
-## Quick start
+## Quick start: `scc-agent`
+
+`scc-agent` is the everyday command: put it on your `PATH` once, then run an agent in any
+project from a config file. Clone once, anywhere on a shared filesystem, and link it:
+
+```bash
+git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox   # once
+~/scc-agent-sandbox/install.sh             # symlinks scc-agent into ~/bin (or give a DIR)
+cp ~/scc-agent-sandbox/examples/scc-agent.conf ~/myproj/scc-agent.conf       # then edit it
+
+scc-agent --config ~/myproj/scc-agent.conf --workdir ~/myproj/code           # the agent, live
+scc-agent --config ~/myproj/scc-agent.conf --workdir ~/myproj/code \
+          --cmd "claude -p 'summarise this repo'"                             # scripted
+```
+
+`--workdir` is the project: it becomes the **one writable path** and the directory the
+agent starts in, so its project-scope `.claude/` is found there. Everything else —
+image, agent binary, credential, masks, extra binds — lives in the config, a shell file
+sourced by the launcher. `examples/scc-agent.conf` is commented line by line.
+
+- **The config is always named, never discovered.** It is sourced, so it is code; one found
+  in a project directory would run with your credentials. A `.scc-agent.conf` sitting in the
+  workdir is not read.
+- **Precedence:** flags, then config, then environment, then defaults. Relative paths in the
+  config are relative to the config's directory; on the command line, to where you are.
+- **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the jail's `PATH`,
+  because the jail replaces your real `$HOME` (see below for why this matters).
+- **The credential** is `TOKEN_FILE` (a mode-600 file, read into the launcher's own
+  environment and passed in by name) or `PASS_ENV` (names of variables already set). A
+  value is never on a command line. See [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
+- **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
+  that lies inside the workdir it is **masked** from the agent, or the second run could
+  read the first run's transcript; `run.meta` says so.
+- `--shell` gives a bare shell instead of the agent; `--shell --cmd STR` runs STR live on
+  your terminal; `--verify` runs the gate and nothing else.
+
+`scc-agent` is a launcher: it turns the config into `scc-sandbox` flags and `SANDBOX_*`
+variables and never composes a jail argv, so what is verified is what runs. The sections
+below are the core underneath it.
+
+## Quick start: `scc-sandbox`, the core
 
 Needs a compute node (`$NSLOTS` set). Nothing to build or install beyond what the SCC
 already provides (`bash`, `git`, `singularity`).
@@ -46,11 +88,11 @@ paths:
   ── sandbox shell ─────────────────────────────────────────────
    image      scc-centos7-2023-06-01.simg
    masked     1 path(s)
-   workspace  .../results/<stamp>/work   <- the only writable path
-   state      .../results/<stamp>/homedir <- $HOME inside; survives exit
+   workspace  .../sandbox_files/<stamp>/work   <- the only writable path
+   state      .../sandbox_files/<stamp>/homedir <- $HOME inside; survives exit
 ```
 
-Everything under `results/<stamp>/` survives. Type `exit` to leave. To test a
+Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
 software-install agent, use the workload: `workloads/software-test/README.md`.
 
 ### Run an agent instead of a shell
@@ -138,7 +180,7 @@ those files is a credential.
 `/scratch` or `/tmp`: those are node-local, so a clone made on a login node is not
 there when the job lands on a compute node.
 
-**Run it from wherever the results belong.** `results/<name>-<stamp>/` is written to
+**Run it from wherever the results belong.** `sandbox_files/<name>-<stamp>/` is written to
 the directory you run *from*, not the clone — the harness is a mechanism, not a data
 store. So the usual invocation is from the agent under test, which also gets its
 instructions mounted automatically (see [Configuration](#configuration)):
@@ -151,14 +193,12 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ```
 
 `--out <dir>` overrides the location outright. Running from inside the clone, as the
-quick start does, puts results in `results/`, which is `.gitignored`.
+quick start does, puts results in `sandbox_files/`, which is `.gitignored`.
 
-**Do not put the scripts on `PATH`.** Absolute paths already work from anywhere, but a
-**symlink** into `~/bin` breaks the harness outright: each script resolves its location
-with `dirname "$BASH_SOURCE"`, which yields the symlink's directory, so the
-`. "$HERE/lib/jail.sh"` the core depends on finds nothing. A `PATH` entry pointing at
-the clone itself is harmless, and saves little — the case file is still a path you have
-to type.
+**Symlinks are fine.** Every script finds its real location with `readlink -f`, so
+`install.sh` (or your own `ln -s`) can put `scc-agent`, `scc-sandbox` or either wrapper in
+`~/bin` and the clone can live anywhere. (This used to be the opposite: scripts resolved
+their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
 
 ---
 
@@ -200,7 +240,9 @@ Flags on `scc-sandbox` (`--mask`, `--setenv`, `--probe`, `--probe-env`, `--meta`
 | flag | effect |
 |---|---|
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
-| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/results/<name>-<stamp>/`), the one writable path (default `$OUT/work`), and the label used in the default directory name |
+| `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |
+| `--shell` with `--cmd STR` | `run`: STR runs attached to your terminal (an interactive agent) instead of a bare shell. `--cmd` alone is scripted and captured |
+| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the one writable path (default `$OUT/work`), and the label used in the default directory name |
 | `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
 | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](#how-it-works)) |
 | `--setenv K=V` | a **non-secret** variable for the jail. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
@@ -221,7 +263,7 @@ Environment, all optional:
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
 | `SANDBOX_HOME_FILES` | individual files **bound** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME`; how an agent gets its credential |
 | `SANDBOX_HOME_COPIES` | same syntax, but **copied** — for config the agent rewrites, such as `.claude.json` |
-| `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `results/` and test harness |
+| `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
 | `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets a token with no credential file bound. See [below](#sandbox_pass_env-a-credential-by-environment) |
 | `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
 | `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
@@ -232,7 +274,7 @@ an array set in your shell silently never arrives and the binds vanish without e
 
 ### `SANDBOX_BLIND_EXTRA`: the agent's own prior runs are an answer key
 
-`$OUT` defaults to `$PWD/results/<name>-<stamp>/`, so an agent launched from its own
+`$OUT` defaults to `$PWD/sandbox_files/<name>-<stamp>/`, so an agent launched from its own
 repository accumulates its history there — and that directory is under `/projectnb`,
 which the site bind list sweeps in read-only. The first run is clean. Every run after
 it can read the last one's `run.meta` and `argv.txt` (for the software-test workload, both name `VER` and `PRIOR_VER`)
@@ -243,7 +285,7 @@ for a second test harness in that repo and its `cases/`.
 from the launch side, next to the other per-agent settings:
 
 ```bash
-export SANDBOX_BLIND_EXTRA="$PWD/results
+export SANDBOX_BLIND_EXTRA="$PWD/sandbox_files
 $PWD/tests"
 /path/to/scc-agent-sandbox/scc-sandbox run --image "$IMG" --shell \
     --out /projectnb/dvm-rcs/temp/runs/my-run-$(date +%Y%m%d-%H%M%S)
@@ -251,7 +293,7 @@ $PWD/tests"
 
 **`--out` must then live outside the masked tree.** The run directory is bound back
 over a mask only when it sits under this harness (`SANDBOX_SELF_DIR`), so a `$OUT`
-inside `$PWD/results` would be masked along with the rest and the workspace would come
+inside `$PWD/sandbox_files` would be masked along with the rest and the workspace would come
 back read-only. That fails loudly — the gate's "workspace is writable" check flips to
 `ro` and the run refuses to start — but the fix is to put `--out` elsewhere, as above.
 
@@ -302,7 +344,7 @@ as `home_files=`, never their contents.
 
 The file is **bound, not copied**, so the credential stays in your real home and no
 live token is left in the run directory — which people copy around and attach to
-tickets. (An empty `.credentials.json` does appear under `results/<stamp>/homedir/`:
+tickets. (An empty `.credentials.json` does appear under `sandbox_files/<stamp>/homedir/`:
 that is the mount point Singularity materialises, not the token.)
 
 Three consequences of binding rather than copying, all measured:
@@ -312,7 +354,7 @@ Three consequences of binding rather than copying, all measured:
   under test can modify or corrupt your real credential.
 - An **atomic** save — write a temp file, rename over the target — **fails**, because
   you cannot rename over a mount point. In-place writes work. If an agent saves the
-  atomic way, copy the file into `results/<stamp>/homedir/.claude/` before the run
+  atomic way, copy the file into `sandbox_files/<stamp>/homedir/.claude/` before the run
   instead.
 - An API key avoids all of this where it applies: `SINGULARITYENV_ANTHROPIC_API_KEY`
   is forwarded like the other `SINGULARITYENV_*` variables.
@@ -385,7 +427,7 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | filesystems mounted *inside* a site dir | read-only too — each gets its own `:ro` bind (`/restricted/project`, `/restricted/projectnb`) |
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
-| this harness (`lib/`, `workloads/`, `results/`) | masked — a workload's answer key is not readable |
+| this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked — a workload's answer key is not readable |
 | the workspace | the only writable path |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |

@@ -98,7 +98,7 @@ itself, when no version needs hiding.
 
 The image normally comes from the case, so give it with `--image` or `SANDBOX_IMAGE`;
 `--image` also overrides a case, to re-run one against another image without editing
-it. Results land in `results/no-case-<stamp>/`, `run.meta` records
+it. Results land in `sandbox_files/no-case-<stamp>/`, `run.meta` records
 `case=<none — nothing blinded>`, and the gate prints *no case file — nothing is
 blinded* under its blinding heading rather than leaving the section empty, since an
 empty section reads like a pass.

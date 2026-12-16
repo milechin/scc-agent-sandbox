@@ -330,7 +330,7 @@ sandbox_verify() {
   # The site binds sweep in whatever filesystem the harness lives on, so everything in it
   # -- a workload's case files, the answer key -- is readable unless the harness masks
   # itself. lib/ is the core's sentinel; a workload checks its own directories in a probe.
-  # A run whose output lives under results/ has that one subdirectory bound back -- the
+  # A run whose output lives under sandbox_files/ has that one subdirectory bound back -- the
   # agent sees its own run and nothing else.
   gate_check "harness masked (lib/ empty)"       0        "$(g harness)"
 

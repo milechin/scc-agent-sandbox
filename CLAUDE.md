@@ -27,6 +27,21 @@ agent-agnostic and was never meant to replace it.
 Two layers. No build, no dependency install, no test framework — everything runs from a
 compute node with `$NSLOTS` set.
 
+**`scc-agent`** is a third piece, a general launcher above the core: `--config FILE`
+(sourced shell; **always named, never discovered**, because it is code that would run with the
+user's credentials) plus `--workdir DIR` (the one writable path *and* the agent's cwd, via the
+core's `--work` and `--cwd`). It turns the config into `scc-sandbox` flags and `SANDBOX_*`
+variables — agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the
+private `$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential
+(`TOKEN_FILE` read into its own environment and passed by name, never a flag), masks, binds —
+and never composes an argv, like a workload. `install.sh` symlinks it onto `PATH`; every script
+resolves its location with `readlink -f` so a symlink works (this used to be the documented
+failure). If the run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the
+workdir it is added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript.
+The core grew `--cwd` (run only; `SANDBOX_START_DIR` → `singularity --pwd`, deliberately not
+applied to the gate, whose workspace differs) and `--shell --cmd STR` (a live, uncaptured
+command, which is how an interactive agent starts).
+
 **The core** knows nothing about packages, Lmod or case files. A workload talks to it only
 through the `scc-sandbox` CLI:
 
@@ -141,7 +156,7 @@ both, so scripted runs looked fine. That file must be copied, not bound: it grew
 written into the real config. `tools/claude-home.sh` builds a minimal seed and is
 deliberately outside the agent-agnostic core.
 
-`$OUT` defaults to `$PWD/results/<case>-<stamp>/`, not the clone: the harness is a
+`$OUT` defaults to `$PWD/sandbox_files/<case>-<stamp>/`, not the clone: the harness is a
 mechanism, not a data store. The gate still verifies with `$OUT` under the harness
 directory on purpose — that is the nested layout where the run directory is restored
 inside the harness mask, strictly harder than the un-nested default and still live
@@ -244,8 +259,17 @@ These came out of building it, usually the hard way.
    seed for onboarding and folder trust; whether the token alone satisfies its login
    screen was not checked.
 
+7. **`scc-agent` was measured with a dummy token and `claude --version`, not a live login.**
+   Interactive mode (`scc-agent` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
+   against the real credential need the user to run them; the token file is never read by the
+   assistant. Known quirk when testing from `/scratch`: `$TMPDIR` is bound read-write, so a
+   write beside the workdir succeeds there. That is the scratch bind, not the workdir.
+
 ## Decided and reverted — do not relitigate without new information
 
+- **Auto-discovering a project config** (`./.scc-agent.conf`) was declined by the maintainer: the
+  config is sourced, so finding one in a project directory would execute it outside the jail
+  with the user's credentials. `--config` is always explicit.
 - **Hiding the version directory *entry*** (not just its contents) was built, worked,
   and was reverted deliberately. It costs one bind per sibling version — 47 versus 26
   for the worst package in the corpus — and adds a second code path, to stop an agent

@@ -4,10 +4,13 @@
 #   scc-sandbox verify --image IMG [flags]               # prove the jail; exits non-zero if broken
 #   scc-sandbox run    --image IMG [flags] --shell       # interactive, inside the verified jail
 #   scc-sandbox run    --image IMG [flags] --cmd 'STR'   # scripted; output captured to $OUT
+#   scc-sandbox run    --image IMG [flags] --shell --cmd 'STR'   # STR on your terminal, live
 #
 # flags (all repeatable ones are marked *):
 #   --image FILE        the Singularity image (or SANDBOX_IMAGE)
-#   --out DIR           run directory; default $PWD/results/<name>-<stamp>   (run only)
+#   --cwd DIR           start the shell/command in DIR (must be inside the jail's view,
+#                       normally --work or below it)                          (run only)
+#   --out DIR           run directory; default $PWD/sandbox_files/<name>-<stamp>   (run only)
 #   --work DIR          the one writable path; default $OUT/work              (run only)
 #   --name NAME         label for the default run directory                   (run only)
 #   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
@@ -30,13 +33,13 @@
 # Needs a compute node ($NSLOTS set).
 set -uo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 # shellcheck source=lib/jail.sh
 . "$HERE/lib/jail.sh"
 # shellcheck source=lib/gate.sh
 . "$HERE/lib/gate.sh"
 
-usage() { sed -n '2,31p' "$0"; }
+usage() { sed -n '2,34p' "$0"; }
 die() { echo "scc-sandbox: $*" >&2; exit 2; }
 
 CMD=${1:-}
@@ -49,7 +52,7 @@ esac
 # Kept whole so `run` can hand the gate exactly what it was given.
 ORIG_ARGS=( "$@" )
 
-IMAGE_ARG=""; OUT=""; WORK=""; NAME=""; SHELL_MODE=0; AGENT_CMD=""; CMD_GIVEN=0
+IMAGE_ARG=""; OUT=""; WORK=""; CWD_ARG=""; NAME=""; SHELL_MODE=0; AGENT_CMD=""; CMD_GIVEN=0
 GATE_MASKS=(); SANDBOX_SETENV=(); GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
 
 need() { [ "$2" -ge 2 ] || die "$1 needs a value"; }
@@ -59,6 +62,7 @@ while [ $# -gt 0 ]; do
     --image)     need "$1" $#; IMAGE_ARG=$2; shift 2 ;;
     --out)       need "$1" $#; OUT=$2; shift 2 ;;
     --work)      need "$1" $#; WORK=$2; shift 2 ;;
+    --cwd)       need "$1" $#; CWD_ARG=$2; shift 2 ;;
     --name)      need "$1" $#; NAME=$2; shift 2 ;;
     --shell)     SHELL_MODE=1; shift ;;
     --cmd)       need "$1" $#; AGENT_CMD=$2; CMD_GIVEN=1; shift 2 ;;
@@ -96,20 +100,25 @@ fi
 if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then
   die "give either --shell (interactive) or --cmd '<cmd>' (scripted)"
 fi
-[ "$SHELL_MODE" = 1 ] && [ "$CMD_GIVEN" = 1 ] && die "--shell and --cmd are mutually exclusive"
+# --shell with --cmd is allowed: the command runs attached to your terminal (an
+# interactive agent), instead of a bare shell. --cmd alone is scripted and captured.
+if [ -n "$CWD_ARG" ]; then
+  [ -d "$CWD_ARG" ] || die "--cwd: no such directory: $CWD_ARG"
+  CWD_ARG=$(cd "$CWD_ARG" && pwd -P) || exit 1
+fi
 [ -f "$IMAGE" ] || die "image not found: $IMAGE"
 
 STAMP=$(date +%Y%m%d-%H%M%S)
 # Results land in the CURRENT directory, not in the clone. The harness is a mechanism, not
 # a data store: cloning it somewhere shared and collecting runs next to whatever you are
 # actually working on keeps the two separate, and keeps `git status` clean. Run from inside
-# the clone and you get the old behaviour, results/ being .gitignored.
+# the clone and you get the old behaviour, sandbox_files/ being .gitignored.
 #
 # Either location is safe. lib/jail.sh masks the harness directory, and binds $OUT back
 # only when $OUT is underneath it -- so a run directory in the clone is restored, and one
 # outside is never masked in the first place. The workspace is bound explicitly in both
 # cases, so a cwd outside the site bind list still works.
-OUT=${OUT:-$PWD/results/${NAME:-run}-$STAMP}
+OUT=${OUT:-$PWD/sandbox_files/${NAME:-run}-$STAMP}
 WORK=${WORK:-$OUT/work}
 mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" || exit 1
 # Mask source: mode 755 and OUTSIDE the harness tree -- see lib/jail.sh for why.
@@ -153,6 +162,7 @@ if ! "$HERE/scc-sandbox" verify "${ORIG_ARGS[@]}" >"$OUT/verify.log" 2>&1; then
 fi
 echo "sandbox verified (see $OUT/verify.log)"
 
+SANDBOX_START_DIR=$CWD_ARG
 build_sandbox_args "$IMAGE" "$WORK" "$OUT" "$EMPTY" "${GATE_MASKS[@]:-}"
 
 # A requested mask whose source does not exist is skipped, so a typo would otherwise leave
@@ -193,6 +203,7 @@ fi
   echo "started=$(date -Is)"
   echo "mode=$([ "$SHELL_MODE" = 1 ] && echo interactive || echo scripted)"
   echo "agent_cmd=${AGENT_CMD:-<interactive shell>}"
+  echo "start_dir=${CWD_ARG:-<default>}"
 } > "$OUT/run.meta"
 
 # The exact argv, recorded. Bind ORDER is the blinding guarantee, so a run whose report is
@@ -209,6 +220,7 @@ if [ "$SHELL_MODE" = 1 ]; then
     for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
     echo "   masked     ${#SANDBOX_MASKED[@]} path(s)"
     echo "   workspace  $WORK            <- the only writable path"
+    [ -n "$CWD_ARG" ] && echo "   starts in  $CWD_ARG"
     echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
     echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the jail")"
     echo "   read-only  /share, /usr/local, and the rest of the site bind list"
@@ -219,7 +231,11 @@ if [ "$SHELL_MODE" = 1 ]; then
     echo "  ───────────────────────────────────────────────────────────────────────────────"
     echo
   }
-  env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -l
+  if [ "$CMD_GIVEN" = 1 ]; then
+    env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -lc "$AGENT_CMD"
+  else
+    env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -l
+  fi
   rc=$?
 else
   echo "running in $(basename "$IMAGE") ..."

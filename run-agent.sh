@@ -9,5 +9,5 @@
 #
 # Resolved with dirname "$BASH_SOURCE", so do not symlink it into ~/bin: the symlink's
 # directory is not the clone and the workload is not found there.
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 exec "$HERE/workloads/software-test/software-test.sh" run "$@"

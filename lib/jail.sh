@@ -39,7 +39,7 @@
 
 # Where this harness lives, so it can mask itself -- see "Mask THIS HARNESS" below.
 # This file lives in lib/, so the harness root is one level up.
-SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")}"
 
 # The site's bind list, from `scc-singularity --scc-preview`. Only ones that exist
 # are bound; the wrapper does the same test.
@@ -415,14 +415,14 @@ build_sandbox_args() {
   # friends, so if the harness lives under any of them -- it does, in the repo it was
   # written in -- the whole directory is swept into the container read-only. That
   # includes cases/*.env, which names the blinded version and the prior version, and
-  # results/, which holds earlier transcripts for the same package. Blinding the
+  # sandbox_files/, which holds earlier transcripts for the same package. Blinding the
   # package tree while leaving the answer key readable blinds nothing.
   #
   # Self-protecting rather than per-case: the harness always knows where it is, and a
   # BLIND_PATHS entry someone forgets to add is exactly the failure this prevents.
   if [ -n "${SANDBOX_SELF_DIR:-}" ] && [ -d "$SANDBOX_SELF_DIR" ]; then
     _mask "$SANDBOX_SELF_DIR"
-    # ...but the run's own output usually lives UNDER the harness (results/<stamp>/),
+    # ...but the run's own output usually lives UNDER the harness (sandbox_files/<stamp>/),
     # and the workspace lives under that. Masking the harness would therefore hide the
     # one writable path the agent has. Bind this run's directory back afterwards --
     # later wins -- so the agent sees its own run and nothing else: no cases/*.env, no
@@ -504,7 +504,7 @@ build_sandbox_args() {
   #                               workload the blinded version plus whatever its case
   #                               file lists (a notes archive, a scratch copy of the recipe).
   #   SANDBOX_BLIND_EXTRA      -- answer surfaces belonging to the AGENT: its own
-  #                               results/ tree of prior runs, its own test harness and
+  #                               sandbox_files/ tree of prior runs, its own test harness and
   #                               that harness's cases/. A STRING, one path per line.
   #
   # The split is the agent-agnostic rule. A case file describes a package and must stay
@@ -551,6 +551,11 @@ build_sandbox_args() {
     _mask "$b"
     SANDBOX_MASKED+=( "$b" )
   done
+
+  # Where the process starts. Set only by `scc-sandbox run` (--cwd), never for the gate:
+  # the directory must exist INSIDE the jail, and the gate has its own workspace. It is
+  # placed before the image and after every bind, so it cannot reorder anything above.
+  [ -n "${SANDBOX_START_DIR:-}" ] && SANDBOX_ARGS+=( --pwd "$SANDBOX_START_DIR" )
 
   SANDBOX_ARGS+=( "$image" )
 }

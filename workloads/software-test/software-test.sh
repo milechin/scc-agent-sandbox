@@ -21,7 +21,7 @@
 # and never composes an argv. The jail and its gate are the core's.
 set -uo pipefail
 
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 ROOT="$(cd "$HERE/../.." && pwd)"
 SANDBOX="$ROOT/scc-sandbox"
 
@@ -115,7 +115,7 @@ fi
 # Results land in the CURRENT directory, not in the clone -- the core's rule. Computed here
 # as well because this script needs the directory afterwards, to look for EXPECT_BIN.
 STAMP=$(date +%Y%m%d-%H%M%S)
-OUT=${OUT:-$PWD/results/$NAME-$STAMP}
+OUT=${OUT:-$PWD/sandbox_files/$NAME-$STAMP}
 WORK=${WORK:-$OUT/work}
 SBARGS+=( --out "$OUT" --work "$WORK" )
 if [ "$SHELL_MODE" = 1 ]; then SBARGS+=( --shell ); else SBARGS+=( --cmd "$AGENT_CMD" ); fi

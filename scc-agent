@@ -1,0 +1,181 @@
+#!/bin/bash
+# scc-agent — run an agent in a verified jail, in a project directory, from a config file.
+#
+#   scc-agent --config FILE --workdir DIR                 # the agent, interactively, in DIR
+#   scc-agent --config FILE --workdir DIR --cmd 'STR'     # scripted: STR in DIR, output captured
+#   scc-agent --config FILE --workdir DIR --shell         # a bare shell in DIR, no agent
+#   scc-agent --config FILE --workdir DIR --verify        # prove the jail, run nothing
+#
+#   --config FILE   settings for this project (a shell file, see examples/scc-agent.conf).
+#                   ALWAYS NAMED, never discovered: it is sourced, so it is code, and one
+#                   found in a project directory would run with your credentials.
+#   --workdir DIR   the project. Becomes the ONE WRITABLE PATH and the agent's cwd.
+#   --image FILE    the Singularity image                   (or IMAGE in the config)
+#   --cmd STR       run STR instead of the agent; captured to the run directory
+#   --shell         a shell instead of the agent (with --cmd: STR, live on your terminal)
+#   --mask PATH *   hide PATH's contents from the agent
+#   --setenv K=V *  a NON-SECRET variable for the agent
+#   --out DIR       run directory; default $PWD/sandbox_files/<project>-<stamp>
+#   --name NAME     label for the default run directory
+#   --verify        run the gate only
+#
+# Precedence: flags > config > environment > defaults. Relative paths inside the config are
+# relative to the config's directory; relative paths on the command line, to where you are.
+#
+# This is a launcher: it turns the config into flags and SANDBOX_* variables for
+# scc-sandbox and never composes a jail argv itself, so what is verified is what runs.
+# It knows nothing about any package tree; that is a workload (workloads/).
+set -uo pipefail
+
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+SANDBOX="$HERE/scc-sandbox"
+
+usage() { awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; }
+die() { echo "scc-agent: $*" >&2; exit 2; }
+needv() { [ "$2" -ge 2 ] || die "$1 needs a value"; }
+valid_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+valid_assign() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]]; }
+# abs PATH BASE: PATH made absolute against BASE (no resolving of symlinks, no existence test).
+abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$2" "${1#./}" ;; esac; }
+# absrc "src:dst" BASE: the same for the source half of a bind entry.
+absrc() { local s=${1%%:*} d=${1#*:}; printf '%s:%s' "$(abs "$s" "$2")" "$d"; }
+join_nl() { local IFS=$'\n'; printf '%s' "$*"; }
+
+F_CONFIG=""; F_WORKDIR=""; F_IMAGE=""; F_CMD=""; F_OUT=""; F_NAME=""
+F_SHELL=0; F_VERIFY=0; F_MASKS=(); F_SETENV=(); CMD_GIVEN=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config)  needv "$1" $#; F_CONFIG=$2; shift 2 ;;
+    --workdir) needv "$1" $#; F_WORKDIR=$2; shift 2 ;;
+    --image)   needv "$1" $#; F_IMAGE=$2; shift 2 ;;
+    --cmd)     needv "$1" $#; F_CMD=$2; CMD_GIVEN=1; shift 2 ;;
+    --shell)   F_SHELL=1; shift ;;
+    --mask)    needv "$1" $#; [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
+               F_MASKS+=( "$2" ); shift 2 ;;
+    --setenv)  needv "$1" $#; valid_assign "$2" || die "--setenv wants NAME=VALUE, got '$2'"
+               F_SETENV+=( "$2" ); shift 2 ;;
+    --out)     needv "$1" $#; F_OUT=$2; shift 2 ;;
+    --name)    needv "$1" $#; F_NAME=$2; shift 2 ;;
+    --verify)  F_VERIFY=1; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *)         die "unknown argument '$1' (see --help)" ;;
+  esac
+done
+
+# ---- the config ---------------------------------------------------------------------
+# Every setting is initialised here FIRST, so a variable of the same name in your own
+# environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
+IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
+TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
+PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_FILES=(); HOME_COPIES=()
+CONFIG_DIR="$PWD"
+if [ -n "$F_CONFIG" ]; then
+  [ -f "$F_CONFIG" ] || die "no such config file: $F_CONFIG"
+  CONFIG_DIR=$(cd "$(dirname "$F_CONFIG")" && pwd -P) || exit 1
+  # shellcheck disable=SC1090
+  set +u; . "$F_CONFIG"; set -u
+fi
+
+# ---- the working directory ----------------------------------------------------------
+if   [ -n "$F_WORKDIR" ]; then WORKDIR=$(abs "$F_WORKDIR" "$PWD")
+elif [ -n "$WORKDIR" ];   then WORKDIR=$(abs "$WORKDIR" "$CONFIG_DIR")
+else die "no working directory: give --workdir DIR (or WORKDIR in the config)"; fi
+[ -d "$WORKDIR" ] || die "working directory does not exist: $WORKDIR"
+WORKDIR=$(cd "$WORKDIR" && pwd -P) || exit 1
+[ "$WORKDIR" != / ] || die "refusing / as the working directory: it would be writable"
+
+# ---- flags for the core -------------------------------------------------------------
+SB=()
+IMG=${F_IMAGE:-$IMAGE}
+[ -n "$IMG" ] && SB+=( --image "$(abs "$IMG" "$([ -n "$F_IMAGE" ] && echo "$PWD" || echo "$CONFIG_DIR")")" )
+NAME=${F_NAME:-${NAME:-$(basename "$WORKDIR")}}
+SB+=( --name "$NAME" --work "$WORKDIR" --cwd "$WORKDIR"
+      --meta "workdir=$WORKDIR" --meta "config=${F_CONFIG:-<none>}"
+      --note "workdir    $WORKDIR  (writable; the agent starts here)" )
+
+for _m in "${MASKS[@]:-}"; do [ -n "$_m" ] && SB+=( --mask "$(abs "$_m" "$CONFIG_DIR")" ); done
+for _m in "${F_MASKS[@]:-}"; do [ -n "$_m" ] && SB+=( --mask "$(abs "$_m" "$PWD")" ); done
+for _e in "${SETENV[@]:-}" "${F_SETENV[@]:-}"; do
+  [ -n "$_e" ] || continue
+  valid_assign "$_e" || die "SETENV wants NAME=VALUE, got '$_e'"
+  SB+=( --setenv "$_e" )
+done
+
+# ---- the agent binary ---------------------------------------------------------------
+# The jail replaces your real $HOME with an empty one, so an agent installed under it
+# (~/.local/bin/claude) is simply absent and the run dies with rc=127. Bind the real file
+# in at the same path, and put its directory on the jail's PATH so AGENT_CMD can be a bare
+# name. readlink -f: binding the symlink itself would leave it dangling inside.
+if [ -n "$AGENT_BIN" ]; then
+  AGENT_BIN=$(abs "$AGENT_BIN" "$CONFIG_DIR")
+  [ -x "$AGENT_BIN" ] || die "AGENT_BIN is not an executable file: $AGENT_BIN"
+  case "$AGENT_BIN" in
+    "$HOME"/*) RO_BINDS+=( "$(readlink -f "$AGENT_BIN"):$AGENT_BIN" ) ;;
+  esac
+  SB+=( --setenv "PREPEND_PATH=$(dirname "$AGENT_BIN")" )
+  : "${AGENT_CMD:=$(basename "$AGENT_BIN")}"
+fi
+: "${AGENT_CMD:=claude}"
+
+# ---- credentials: names and files, never values on a command line --------------------
+# TOKEN_FILE is read here, into THIS process's environment, and handed over by name
+# (SANDBOX_PASS_ENV). It is never an argument of any command, so it is not in `ps`, in
+# argv.txt or in run.meta. It is not printed.
+PASS=( "${PASS_ENV[@]:-}" )
+if [ -n "$TOKEN_FILE" ]; then
+  valid_name "$TOKEN_ENV" || die "TOKEN_ENV '$TOKEN_ENV' is not a variable name"
+  TOKEN_FILE=$(abs "$TOKEN_FILE" "$CONFIG_DIR")
+  [ -f "$TOKEN_FILE" ] && [ -r "$TOKEN_FILE" ] || die "TOKEN_FILE is not a readable file: $TOKEN_FILE"
+  case "$(stat -c %a "$TOKEN_FILE" 2>/dev/null)" in
+    ?00) ;;
+    *) echo "scc-agent: WARNING: $TOKEN_FILE is readable by others; chmod 600 it" >&2 ;;
+  esac
+  _tok=$(<"$TOKEN_FILE")
+  [ -n "$_tok" ] || die "TOKEN_FILE is empty: $TOKEN_FILE"
+  export "$TOKEN_ENV=$_tok"; unset _tok
+  PASS+=( "$TOKEN_ENV" )
+fi
+[ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
+
+[ "${#RO_BINDS[@]}" -gt 0 ]     && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
+if [ "${#HOME_FILES[@]}" -gt 0 ]; then
+  _l=(); for _x in "${HOME_FILES[@]}";  do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done
+  export SANDBOX_HOME_FILES="$(join_nl "${_l[@]}")"
+fi
+if [ "${#HOME_COPIES[@]}" -gt 0 ]; then
+  _l=(); for _x in "${HOME_COPIES[@]}"; do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done
+  export SANDBOX_HOME_COPIES="$(join_nl "${_l[@]}")"
+fi
+# The project's own .claude/ (skills, agents) is found from the working directory.
+export SANDBOX_AUTOBIND_FROM="$WORKDIR"
+
+# ---- keep the agent's own history out of its view -----------------------------------
+# Run directories hold earlier transcripts and argv.txt. If they sit inside the project the
+# agent can write to and read, the second run can read the first. Mask them when so.
+if [ -n "$F_OUT" ]; then _od=$(abs "$F_OUT" "$PWD"); else _od="$PWD/sandbox_files"; fi
+mkdir -p "$_od" || die "cannot create $_od"
+_od=$(cd "$_od" && pwd -P)
+case "$_od/" in
+  "$WORKDIR"/*) export SANDBOX_BLIND_EXTRA="${SANDBOX_BLIND_EXTRA:+$SANDBOX_BLIND_EXTRA
+}$_od"
+                SB+=( --note "masked     $_od  (earlier runs live inside the workdir)" ) ;;
+esac
+
+# ---- go -----------------------------------------------------------------------------
+if [ "$F_VERIFY" = 1 ]; then
+  exec "$SANDBOX" verify "${SB[@]}"
+fi
+[ -n "$F_OUT" ] && SB+=( --out "$(abs "$F_OUT" "$PWD")" )
+if   [ "$CMD_GIVEN" = 1 ] && [ "$F_SHELL" = 1 ]; then SB+=( --shell --cmd "$F_CMD" )
+elif [ "$CMD_GIVEN" = 1 ];                       then SB+=( --cmd "$F_CMD" )
+elif [ "$F_SHELL" = 1 ];                         then SB+=( --shell )
+else                                                  SB+=( --shell --cmd "$AGENT_CMD" )
+fi
+
+# A reminder, once, where it matters: a default run directory in a git repository.
+if [ -z "$F_OUT" ]; then
+  git -C "$PWD" check-ignore -q sandbox_files 2>/dev/null
+  [ $? = 1 ] && echo "scc-agent: note: sandbox_files/ is not git-ignored here; add it to .gitignore" >&2
+fi
+
+exec "$SANDBOX" run "${SB[@]}"
