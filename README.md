@@ -37,10 +37,9 @@ git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox
 ~/scc-agent-sandbox/install.sh        # symlinks scc-sandbox into ~/bin (or give a DIR)
 ```
 
-A symlink is enough: the command finds the clone from its real location, so the clone can live
-anywhere and `git pull` updates it.
-
-(Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the SCC.)
+Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the SCC. A
+symlink is enough for the command: it finds the clone from its real location, so the clone can
+live anywhere and `git pull` updates it.
 
 ### 2. Make a config
 
@@ -65,7 +64,8 @@ scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell
   the sandbox starts in;
 - a private, empty `$HOME` and a private `/tmp`, kept in the **run directory**,
   `sandbox_files/<project>-<stamp>/` under the directory you run from (not the clone);
-  `--out DIR` puts it elsewhere;
+  `--out DIR` puts it elsewhere. If it lies inside your workdir it is hidden from the sandbox,
+  so one run cannot read the last one's transcript;
 - **not** `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real home, the host's
   `/tmp` or your `$TMPDIR`. Host processes are hidden and `qsub` is blocked.
 
@@ -83,8 +83,7 @@ banner names what you got:
 ```
 
 Type `exit` to leave. Everything under `sandbox_files/<project>-<stamp>/` stays, including the
-run's transcript. If that directory lies inside your workdir it is **masked** from the sandbox,
-or the next run could read the last one's transcript; `run.meta` says so.
+run's transcript.
 
 Other ways to run: `--shell --cmd 'COMMAND'` runs COMMAND live on your terminal; `--cmd
 'COMMAND'` alone runs it unattended and saves the output; `scc-sandbox verify --config …` runs
@@ -131,20 +130,6 @@ is masked and its spool is not mounted. A submitted job runs on the host as you,
 mask, so with it on the agent can write anywhere you can and read what was hidden. The gate
 prints a warning and `run.meta` records `batch_blocked=0`. Whether a live `qsub` works from the
 CentOS 7 image is untested: its SGE clients fail to load their libraries there.
-
-### Config first, flags for one-off changes
-
-Put a project's settings in the config once. A flag changes one run without editing the file
-(`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, …). Every setting has a config key; the
-[settings reference](#settings-reference) lists each with its flag.
-
-- **A single value** (`IMAGE`, `WORKDIR`, `NAME`, `MAX_PROCS`): the flag replaces the config.
-- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`): flags are **added** to the config's.
-- **An on/off switch** (`LMOD`, `HOST_TMPDIR`, `ALLOW_QSUB`, `VERBOSE`): on if either turns it on.
-- Relative paths in the config are relative to the config's directory; on the command line, to
-  where you are.
-- **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
-  ignored, with a warning, so a stray one cannot change a run.
 
 ## Agents
 
@@ -244,6 +229,21 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | — | `--out DIR`, `--work DIR`, `--cwd DIR` | the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
 | — | `--agent NAME\|PATH`, `-- ARGS` | load an agent's settings file (`agents/NAME.sh`, or a path); arguments after `--` go to the agent |
 | — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |
+
+### How the config and flags combine
+
+Put a project's settings in the config once. A flag changes one run without editing the file
+(`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, …). How they combine:
+
+- **A single value** (`IMAGE`, `WORKDIR`, `NAME`, `MAX_PROCS`): the flag replaces the config.
+- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`): flags are **added** to the config's.
+- **An on/off switch** (`LMOD`, `HOST_TMPDIR`, `ALLOW_QSUB`, `VERBOSE`): on if either turns it on.
+- Relative paths in the config are relative to the config's directory; on the command line, to
+  where you are.
+- **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
+  ignored, with a warning, so a stray one cannot change a run.
+
+The settings, one row each:
 
 ### `--ro-dir` and `@scc`: which site directories are mounted
 
