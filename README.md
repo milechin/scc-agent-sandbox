@@ -166,8 +166,10 @@ Copied, not bound, because Claude rewrites this file constantly — measured at 
 the end of one short run. A read-write bind would push all of that into your real
 config, and its atomic save would fail against a mount point anyway.
 
-Verified with Claude Code 2.1.267 on the pilot image: both `claude -p` and the
-interactive TUI start authenticated inside the jail, with no prompt.
+Verified with Claude Code 2.1.267 on the pilot image, with the credential bound and the
+seed copied: both `claude -p` and the interactive TUI start authenticated, with no prompt.
+The environment-token route (`SANDBOX_PASS_ENV`) was measured with `claude -p` on 2.1.348;
+the TUI with it has not been tried.
 `SINGULARITYENV_ANTHROPIC_API_KEY` replaces the credential line if you use an API key.
 
 For another agent, the same three settings apply with different values;
@@ -238,11 +240,14 @@ keeps the guarantee intact: **it passes flags and never composes an argv.** `run
 
 ## Configuration
 
-Flags on `scc-sandbox` (`--mask`, `--setenv`, `--probe`, `--probe-env`, `--meta` and
-`--note` repeat):
+Flags on `scc-sandbox` (`--ro-dir`, `--mask`, `--setenv`, `--probe`, `--probe-env`, `--meta`
+and `--note` repeat):
 
 | flag | effect |
 |---|---|
+| `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
+| `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the one writable path, and where the agent starts |
+| `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
 | `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |
 | `--shell` with `--cmd STR` | `run`: STR runs attached to your terminal (an interactive agent) instead of a bare shell. `--cmd` alone is scripted and captured |
@@ -405,7 +410,7 @@ the jail. Interactive mode was not tested with this variable.
 **Where to keep the token:** a mode-600 file in your real home, e.g.
 `~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
 jail replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
-read-only into the jail), not in the repo, and not exported from `~/.bashrc`, because
+read-only into the jail when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.
 
 **The manual version.** The shell starts in `$HOME`, not your repo,
@@ -431,7 +436,7 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | filesystems mounted *inside* a site dir | read-only too — each gets its own `:ro` bind (`/restricted/project`, `/restricted/projectnb`) |
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
-| this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked — a workload's answer key is not readable |
+| this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked where its filesystem is mounted — a workload's answer key is not readable. A run directory inside the workdir is masked too |
 | the workspace | the only writable path |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
@@ -475,7 +480,8 @@ why the gate probes with `touch`.
 
 ## How it works
 
-Everything below is measured on `singularity-ce 4.5.0-1.el8`, and each point is why
+Everything below was measured on `singularity-ce 4.5.0-1.el8`; the gate was re-run on 4.5.1 and
+passes unchanged (14 checks bare, 17 with `--ro-dir @scc`), and each point is why
 some part of `lib/jail.sh` looks the way it does.
 
 **Bind order is the whole mechanism, and getting it wrong fails silently.** There is
@@ -524,11 +530,12 @@ anything is bound back inside a masked path, making every *other* mask show the 
 entry.
 
 **`--contain` is not enough for `$HOME`.** It gives `$HOME` and `/tmp` fresh tmpfs
-capped at 64 MB, but the site bind list includes `/usr1`…`/usr4` and home lives under
-one of them, so that read-only bind lands on top and the real home reappears —
-measured at 209 entries, readable, and not writable. A per-run directory bound over
-`$HOME` *after* the site dirs fixes both isolation and writability, and `--workdir`
-keeps the session directories off the 64 MB tmpfs.
+capped at 64 MB, but when the site list is mounted (`--ro-dir @scc`) it includes
+`/usr1`…`/usr4` and home lives under one of them, so that read-only bind lands on top and the
+real home reappears — measured at 209 entries, readable, and not writable. A per-run
+directory bound over `$HOME` *after* the site dirs fixes both isolation and writability, and
+Singularity's own `--workdir` (not this command's) keeps the session directories off the
+64 MB tmpfs.
 
 **The ordering control needs its own empty directory.** The control binds a mask *before*
 its parent and asserts the path then leaks. Its mask source was first the shared mask
@@ -545,7 +552,7 @@ parent to misorder against and says *not applicable* rather than passing. A path
 a site dir hits the same-destination rule above — the mask is dropped silently — so
 `lib/jail.sh` refuses it by name and the gate fails.
 
-**Your repo is swept in whether you bind it or not.** The site list includes
+**Your repo is swept in if its filesystem is mounted.** With `--ro-dir @scc` the list includes
 `/projectnb`, so a repo living there arrives read-only — which is how an agent finds
 its skill files, and also how an answer key leaks. `lib/jail.sh` masks its own directory
 automatically (with this run's output bound back, so the agent sees its own run and
@@ -560,8 +567,14 @@ workload's job, through `--mask`.
 ## What an image must provide
 
 - `bash` and a working `singularity exec` target. Nothing else is assumed by the core.
+- For Claude Code, a glibc of at least 2.15 (the centos6 image has older). The gate passes on every SCC image tried, but the
+  agent does not run on all of them: `scc-centos7-2023-06-01`, `scc-ubuntu-18.04-2019-04-08` and
+  `scc-ubuntu-16.04-2018-03-08` ran `claude --version`; `scc-centos6-2020-01-07` fails with
+  `GLIBC_2.14 not found`.
 - A toolchain, if the agent is expected to build anything.
-- Whatever a workload needs: the software-test workload wants Lmod, see its README.
+- Whatever a workload needs: the software-test workload wants a working Lmod, see its README.
+  On `scc-ubuntu-18.04-2019-04-08` its gate fails (the site Lmod needs `/bin/lua`, which that
+  image lacks), so it needs a CentOS/alma image.
 
 ## Known limits
 
@@ -571,9 +584,9 @@ workload's job, through `--mask`.
   inside; the bridged `--net` is refused), so isolation is possible. It is **not
   enabled, by decision**: an agent that needs its model API would then need a host-side
   proxy reachable from inside, and that proxy will not be built.
-- **Everything you can read under the site dirs, the agent can read.** `/project*`,
-  `/restricted`, `/usr*` and the rest are bound read-only, and POSIX permissions are the
-  only filter. That includes `.env` files, keys and tokens in directories you can read.
+- **Everything you can read under the site dirs you mount, the agent can read.** With
+  `--ro-dir @scc`, `/project*`, `/restricted`, `/usr*` and the rest are bound read-only, and
+  POSIX permissions are the only filter. Mount fewer and the exposure shrinks with them. That includes `.env` files, keys and tokens in directories you can read.
   Your own `$HOME` is replaced by the private one, so `~/.ssh` and `~/.aws` are not
   there. If that matters, run evaluations as an account with narrow access.
 - **The kernel is shared.** Singularity gives mount, PID and IPC isolation, not a
