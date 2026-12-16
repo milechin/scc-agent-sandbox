@@ -1,4 +1,2 @@
 sandbox_files/
 
-# A local settings file to port in via HOME_COPIES; may name local directory paths.
-claude-seed.json

@@ -155,13 +155,14 @@ fork loop. The default is *current threads + headroom*, not a constant: RLIMIT_N
 counts every task of the real user on the node, threads included, so a fixed number can
 break the launch itself.
 
-`SANDBOX_HOME_COPIES` copies chosen files into the private home, **empty by default**. The home
-is kept clean on purpose: no local settings leak in unless the user lists them. It is copy, not
-bind, because the agent rewrites its state (`~/.claude.json` grew from 1.3 KB to 42 KB in one short
-run, which a read-write bind would have written into the real config). The Claude seed builder
-(`tools/claude-home.sh`) was **removed**: the token logs in, and the only thing the seed bought was
-skipping the theme picker and trust prompt, at the cost of copying part of the real
-`~/.claude.json` and maintaining a helper. Do not re-add it without a new reason.
+**There is no `SANDBOX_HOME_COPIES` and no seed builder.** The private home starts empty and stays
+that way: none of the user's local settings are carried in, so a run is not contaminated by them,
+and a user who wants some can arrange it themselves (settings formats change over time). They were
+removed together: the token logs in, and the only thing the seed bought was skipping Claude's theme
+picker and trust prompt, at the cost of copying part of the real `~/.claude.json` and maintaining a
+helper (`tools/claude-home.sh`). If a file ever must be copied in, copy rather than bind — the agent
+rewrites its state (`~/.claude.json` grew from 1.3 KB to 42 KB in one short run). Do not re-add
+either without a new reason.
 
 `$OUT` defaults to `$PWD/sandbox_files/<case>-<stamp>/`, not the clone: the harness is a
 mechanism, not a data store. The gate still verifies with `$OUT` under the harness

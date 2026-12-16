@@ -152,7 +152,7 @@ scc-sandbox run --config my.conf --workdir ~/myproj/code --cmd 'claude -p "…"'
 That is enough for both `claude -p` and the interactive TUI: the token logs you in. The
 sandbox's home is **clean on purpose** — none of your local Claude settings are carried in — so
 the TUI shows its first-run setup (the theme picker, and the folder-trust prompt the first time
-it sees a directory) on each run. To bring your own settings in, see `HOME_COPIES` below.
+it sees a directory) on each run.
 
 **With flags and environment only** (no config), the same three needs are met like this:
 
@@ -202,14 +202,6 @@ theme picker, and the folder-trust prompt. The token (measured) satisfies the lo
 `claude -p` skips the setup screens. This is deliberate: the sandbox does not inherit your local
 settings, so a run is not contaminated by them.
 
-**Bringing your own settings in (optional).** `SANDBOX_HOME_COPIES` (`HOME_COPIES` in a config)
-copies a file you name into the sandbox's home, e.g.
-`HOME_COPIES=( "$HOME/.claude/settings.json:.claude/settings.json" )`. Copy a file, never bind
-it: Claude rewrites its own state constantly (`~/.claude.json` grew to 42 KB in one short run),
-so a read-write bind would push all of that into your real config, and its atomic save would
-fail against a mount point anyway. Copying `~/.claude.json` itself would also bring over your
-whole project history, which is the contamination this avoids.
-
 Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
 sandbox from the environment token alone.
 `SINGULARITYENV_ANTHROPIC_API_KEY` replaces the credential line if you use an API key.
@@ -218,9 +210,7 @@ For another agent, the same two settings apply with different values;
 `SANDBOX_AUTOBIND_DIRS` changes the instruction directory name.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
-`argv.txt` recording exactly what ran — including `autobound=` and
-`home_copies=`, so a run says what it was given. Paths only, never contents: one of
-those files is a credential.
+`argv.txt` recording exactly what ran — including `autobound=`, so a run says what it was given.
 
 ### Where to clone it, and where to run it from
 
@@ -313,7 +303,6 @@ Environment, all optional:
 | `SANDBOX_RO_DIRS` | the site directories to mount read-only; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`); `@scc` is the SCC's standard list. Every entry gets its `:ro` bind, nested mounts included. **Unset or empty means none**: only the image, workspace and private home are mounted. `--ro-dir` and the config's `RO_DIRS` fill it |
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
-| `SANDBOX_HOME_COPIES` | files **copied** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME` — settings you choose to bring in. Empty by default: the home is clean |
 | `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
 | `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [below](#sandbox_pass_env-a-credential-by-environment) |
 | `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |

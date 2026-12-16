@@ -494,8 +494,8 @@ build_sandbox_args() {
   # The split is the agent-agnostic rule. A case file describes a package and must stay
   # reusable against anyone's agent, so the path to one particular checkout does not
   # belong in it -- it belongs with whoever launches that agent, next to
-  # SANDBOX_AUTOBIND_FROM and SANDBOX_HOME_COPIES. Both lists were briefly kept in the
-  # case file and it immediately hardcoded a local clone path into it.
+  # SANDBOX_AUTOBIND_FROM. Both were briefly kept in the case file and it immediately
+  # hardcoded a local clone path into it.
   #
   # A string, not an array, for the same reason as SANDBOX_RO_BINDS: bash arrays cannot
   # be exported, so an array set in the caller's shell silently never arrives.

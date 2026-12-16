@@ -44,7 +44,7 @@
 # passes flags; it never composes an argv of its own.
 #
 # Everything else is environment: SANDBOX_AGENT_DIR, SANDBOX_RO_BINDS, SANDBOX_RO_DIRS,
-# SANDBOX_AUTOBIND_*, SANDBOX_HOME_COPIES, SANDBOX_PASS_ENV,
+# SANDBOX_AUTOBIND_*, SANDBOX_PASS_ENV,
 # SANDBOX_BLIND_EXTRA, SANDBOX_MAX_PROCS, SANDBOX_ALLOW_BATCH, SANDBOX_VERBOSE. See README.
 #
 # Needs a compute node ($NSLOTS set).
@@ -115,7 +115,7 @@ done
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
 IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_COPIES=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=()
+PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=()
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
   [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
@@ -124,6 +124,7 @@ if [ -n "$A_CONFIG" ]; then
   set +u; . "$A_CONFIG"; set -u
 fi
 [ "${#HOME_FILES[@]}" -eq 0 ] || die "HOME_FILES was removed (it bound a credential file read-write into the sandbox). Use TOKEN_FILE or PASS_ENV for the credential"
+[ "${#HOME_COPIES[@]}" -eq 0 ] || die "HOME_COPIES was removed: the sandbox's home is deliberately clean of local settings"
 C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME; C_AGENT_CMD=$AGENT_CMD
 
 # ---- image and working directory ----------------------------------------------------
@@ -204,10 +205,6 @@ if [ -n "$TOKEN_FILE" ]; then
 fi
 [ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
 [ "${#RO_BINDS[@]}" -gt 0 ] && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
-if [ "${#HOME_COPIES[@]}" -gt 0 ]; then
-  _l=(); for _x in "${HOME_COPIES[@]}"; do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done
-  export SANDBOX_HOME_COPIES="$(join_nl "${_l[@]}")"
-fi
 if [ -n "$WORKDIR" ]; then
   # The project's own .claude/ (skills, agents) is found from the working directory.
   export SANDBOX_AUTOBIND_FROM="$WORKDIR"
@@ -274,25 +271,9 @@ if [ -n "$WORKDIR" ]; then
   esac
 fi
 
-# SANDBOX_HOME_COPIES: files COPIED into the private home before launch, "src:dst" per
-# line, dst relative to the private home: for config the agent REWRITES. Claude Code rewrites
-# ~/.claude.json on almost every action, so a read-write bind would push sandbox state into the
-# real config (78 KB of project history, in the measured case), and its atomic save would fail
-# against a mount point anyway. (A credential is not a file here: it is passed by name, see
-# TOKEN_FILE / PASS_ENV.)
-#
-# Empty by default, on purpose: the private home is clean, so the agent starts with none of
-# the user's local settings. (For Claude Code that means the first-run theme picker and the
-# folder-trust prompt on each run; the token handles the login.) Copy only what is wanted.
-HOME_COPIED=()
-while IFS= read -r _cf; do
-  [ -n "$_cf" ] || continue
-  _src=${_cf%%:*}; _dst=${_cf#*:}; _dst=${_dst#/}
-  [ -f "$_src" ] || { echo "SANDBOX_HOME_COPIES: no such file: $_src" >&2; continue; }
-  mkdir -p "$(dirname "$OUT/homedir/$_dst")" || exit 1
-  cp -p "$_src" "$OUT/homedir/$_dst" || exit 1   # -p keeps the mode; these are secrets
-  HOME_COPIED+=( "$_dst" )
-done <<< "${SANDBOX_HOME_COPIES:-}"
+# The private home starts EMPTY and stays that way: none of the user's local settings are
+# carried in, so a run is not contaminated by them. (For Claude Code that means the first-run
+# theme picker and folder-trust prompt on each run; the token handles the login.)
 
 # GATE FIRST. A run against a broken sandbox is worse than no run: it can write to
 # production, or read the answer while the report calls it blinded. Process cap applied
@@ -340,7 +321,6 @@ fi
   echo "host=$(hostname)"; echo "nslots=${NSLOTS:-unset}"
   echo "cwd=$PWD"; echo "autobound=${SANDBOX_AUTOBOUND[*]:-none}"
   # Paths and names only. Never the contents -- one of these is usually a credential.
-  echo "home_copies=${HOME_COPIED[*]:-none}"
   echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
   echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"
   echo "host_tmpdir=$([ -n "${SANDBOX_HOST_TMPDIR:-}" ] && echo "$TMPDIR" || echo none)"

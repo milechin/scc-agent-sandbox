@@ -54,11 +54,6 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 # Extra read-only binds, one "src:dst" each.
 #RO_BINDS=( /projectnb/myproj/refs:/projectnb/myproj/refs )
 
-# Files COPIED into the sandbox's private home (dst relative to it). Empty by default: the
-# home is clean, so none of your local settings leak in. List only what you want to bring
-# along. Copied, never bound, because the agent rewrites its own state.
-#HOME_COPIES=( "$HOME/.claude/settings.json:.claude/settings.json" )
-
 # Also bind the host's $TMPDIR (the node's per-job scratch) read-write, for work that needs more
 # than the private 64 MB /tmp. The host's /tmp is never bound. Named HOST_TMPDIR, not TMPDIR.
 #HOST_TMPDIR=1
