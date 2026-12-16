@@ -61,9 +61,12 @@ IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 # Default: what you already have plus 2048. 0 turns the cap off.
 #MAX_PROCS=4096
 
-# Instruction directories to look for in the directory you start from and mount read-only under
-# the sandbox's home. Default none. (The agent launchers add their own, e.g. scc-claude adds .claude.)
-#AUTOBIND_DIRS=( .claude )
+# Make an agent's project instructions (its skills, sub-agents) visible inside the sandbox.
+# The sandbox's home is empty, so an agent would not find them. Name a directory (like .claude)
+# that sits in your start directory, and each folder in it is mounted read-only under the sandbox's
+# home. scc-claude already does this for .claude, so you only need this line for another agent
+# started through `scc-sandbox run` directly, e.g. ( .gemini ). Default: none.
+#AUTOBIND_DIRS=( .gemini )
 
 # Show Singularity's own INFO/WARNING output, for diagnosing a failed start.
 #VERBOSE=1
