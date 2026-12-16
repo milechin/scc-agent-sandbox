@@ -34,11 +34,11 @@ does not protect.
 
 ### 2. Run it
 
-**With a config, the binary and credential are two lines** and nothing needs exporting:
+**With a config, the executable and credential are two lines** and nothing needs exporting:
 
 ```bash
-AGENT_BIN=$HOME/.local/bin/claude                    # the binary, bound in and put on PATH
-AGENT_CMD=claude                                     # what `run` starts
+AGENT_EXECUTABLE=$HOME/.local/bin/claude             # bound in, put on PATH, and what `run` starts
+#AGENT_ARGS=( --model sonnet )                       # optional: arguments for it
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
 ```
 
@@ -71,12 +71,12 @@ piece does:
 
 | flag | config key | job |
 |---|---|---|
-| `--ro-bind` + `--setenv PREPEND_PATH` | `AGENT_BIN` | puts the binary in the sandbox and on its `PATH` |
+| `--ro-bind` + `--setenv PREPEND_PATH` | `AGENT_EXECUTABLE` | puts the binary in the sandbox and on its `PATH` |
 | `--pass-env` | `TOKEN_FILE` / `PASS_ENV` | the credential, passed by name |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
-`AGENT_BIN` does this for you. Claude Code's installer leaves `~/.local/bin/claude` as a
+`AGENT_EXECUTABLE` does this for you. Claude Code's installer leaves `~/.local/bin/claude` as a
 symlink to a single native binary, so bind the *resolved* file (`readlink -f`); binding the
 symlink itself would leave it dangling inside. A version upgrade changes the symlink target, so
 resolve it at launch as above rather than hard-coding it. Measured with Claude Code 2.1.348:

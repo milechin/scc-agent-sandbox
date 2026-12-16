@@ -9,12 +9,12 @@
 # The Singularity image (or give --image for one run).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 
-# The agent. AGENT_BIN is bound into the sandbox read-only (the sandbox replaces your real $HOME,
+# The agent. AGENT_EXECUTABLE is bound into the sandbox read-only (the sandbox replaces your real $HOME,
 # so ~/.local/bin/claude is not otherwise there) and its directory goes on the sandbox's PATH.
-# AGENT_CMD is what runs when you give neither --cmd nor --shell (add arguments here, e.g.
-# AGENT_CMD='claude --model X'). There is no default: without it, `run` needs --shell or --cmd.
-AGENT_BIN=$HOME/.local/bin/claude
-AGENT_CMD=claude
+# `run` with neither --cmd nor --shell starts AGENT_EXECUTABLE followed by AGENT_ARGS. Without
+# an AGENT_EXECUTABLE, `run` needs --shell or --cmd.
+AGENT_EXECUTABLE=$HOME/.local/bin/claude
+#AGENT_ARGS=( --model sonnet )
 
 # The credential, by NAME or by FILE — never a value written here.
 #   TOKEN_FILE: a mode-600 file holding a `claude setup-token` token. It is read by the

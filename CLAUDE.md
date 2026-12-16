@@ -33,7 +33,7 @@ it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is s
 credentials. `--workdir` is the writable workspace *and* the cwd (`--work` + `--cwd`). The
 config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables (an
 **internal** channel to `lib/` and to the child gate; see below):
-agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the private
+agent executable bind (`AGENT_EXECUTABLE`: `readlink -f`, bound at the same path under the private
 `$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential (`TOKEN_FILE`
 read into its own environment and passed by name, never a flag; `verify` does not read it),
 masks, binds, `RO_DIRS`. `run` then hands the gate those *resolved* settings, not the raw
@@ -317,7 +317,7 @@ These came out of building it, usually the hard way.
   declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
   now `workloads/software-test/cases/fftw-3.3.8.env`. `software-test.sh` takes a case at any path.
 - **`SANDBOX_*` environment variables as a user interface** were removed by the maintainer in
-  favour of the config plus flags; `SANDBOX_AGENT_DIR` (redundant with `AGENT_BIN`/`RO_BINDS`),
+  favour of the config plus flags; `SANDBOX_AGENT_DIR` (redundant with `AGENT_EXECUTABLE`/`RO_BINDS`),
   `SANDBOX_IMAGE`, `SANDBOX_PROC_HEADROOM` (now fixed at 2048) and the rest no longer work from the
   shell. The ambient ones are ignored with a warning.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is

@@ -42,8 +42,8 @@
 #   --meta K=V *        extra line for run.meta
 #   --note TEXT *       extra line for the gate header and the shell banner
 #
-# With neither --shell nor --cmd, `run` starts AGENT_CMD from the config interactively; with no
-# AGENT_CMD it refuses. (AGENT_BIN only puts the binary in the sandbox; it does not name a command.)
+# With neither --shell nor --cmd, `run` starts AGENT_EXECUTABLE (plus AGENT_ARGS) from the config
+# interactively; with no AGENT_EXECUTABLE it refuses.
 # Combining: a single value (image, workdir, name) is flag > config; a list
 # (RO_DIRS, MASKS, SETENV) is config + flags added together (and replaces SANDBOX_RO_DIRS); a
 # switch (LMOD, HOST_TMPDIR) is on if any layer turns it on. Relative paths inside the config
@@ -145,7 +145,7 @@ done
 # ---- the config ---------------------------------------------------------------------
 # Every setting is initialised here FIRST, so a variable of the same name in your own
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
-IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
+IMAGE=""; WORKDIR=""; AGENT_EXECUTABLE=""; AGENT_ARGS=(); NAME=""; AGENT_BIN=""; AGENT_CMD=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
 PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); LMOD=0
 ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0; AUTOBIND_DIRS=( .claude )
@@ -158,7 +158,8 @@ if [ -n "$A_CONFIG" ]; then
 fi
 [ "${#HOME_FILES[@]}" -eq 0 ] || die "HOME_FILES was removed (it bound a credential file read-write into the sandbox). Use TOKEN_FILE or PASS_ENV for the credential"
 [ "${#HOME_COPIES[@]}" -eq 0 ] || die "HOME_COPIES was removed: the sandbox's home is deliberately clean of local settings"
-C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME; C_AGENT_CMD=$AGENT_CMD
+[ -z "$AGENT_BIN$AGENT_CMD" ] || die "AGENT_BIN is now AGENT_EXECUTABLE, and AGENT_CMD is now AGENT_ARGS (arguments only; the program is AGENT_EXECUTABLE)"
+C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME
 
 # ---- image and working directory ----------------------------------------------------
 if   [ -n "$A_IMAGE" ];  then IMAGE=$(abs "$A_IMAGE" "$PWD")
@@ -213,15 +214,21 @@ fi
 # installed under it (~/.local/bin/claude) is simply absent and the run dies with rc=127.
 # Bind the real file in at the same path and put its directory on the sandbox's PATH, so the
 # command can be a bare name. readlink -f: binding the symlink would leave it dangling.
-if [ -n "$AGENT_BIN" ]; then
-  AGENT_BIN=$(abs "$AGENT_BIN" "$CONFIG_DIR")
-  [ -x "$AGENT_BIN" ] || die "AGENT_BIN is not an executable file: $AGENT_BIN"
-  case "$AGENT_BIN" in
-    "$HOME"/*) RO_BINDS+=( "$(readlink -f "$AGENT_BIN"):$AGENT_BIN" ) ;;
+DEFAULT_CMD=""
+if [ -n "$AGENT_EXECUTABLE" ]; then
+  AGENT_EXECUTABLE=$(abs "$AGENT_EXECUTABLE" "$CONFIG_DIR")
+  [ -x "$AGENT_EXECUTABLE" ] || die "AGENT_EXECUTABLE is not an executable file: $AGENT_EXECUTABLE"
+  case "$AGENT_EXECUTABLE" in
+    "$HOME"/*) RO_BINDS+=( "$(readlink -f "$AGENT_EXECUTABLE"):$AGENT_EXECUTABLE" ) ;;
   esac
-  SANDBOX_SETENV+=( "PREPEND_PATH=$(dirname "$AGENT_BIN")" )
+  SANDBOX_SETENV+=( "PREPEND_PATH=$(dirname "$AGENT_EXECUTABLE")" )
+  # What `run` starts with no --cmd/--shell: the executable plus AGENT_ARGS, shell-quoted so an
+  # argument with a space or a quote reaches the agent as written.
+  _argv=( "$AGENT_EXECUTABLE" )
+  [ "${#AGENT_ARGS[@]}" -eq 0 ] || _argv+=( "${AGENT_ARGS[@]}" )
+  DEFAULT_CMD=$(printf '%q ' "${_argv[@]}")
+  unset _argv
 fi
-DEFAULT_CMD=$C_AGENT_CMD
 
 # Credentials: names and files, never values on a command line. TOKEN_FILE is read into
 # THIS process's environment and handed over by name (SANDBOX_PASS_ENV): it is never an
@@ -279,7 +286,7 @@ fi
 RUN_CMD=$A_CMD
 if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then
   # No mode given: start the agent the config names, live on the terminal.
-  [ -n "$DEFAULT_CMD" ] || die "give --shell (interactive), --cmd '<cmd>' (scripted), or set AGENT_CMD in the config"
+  [ -n "$DEFAULT_CMD" ] || die "give --shell (interactive), --cmd '<cmd>' (scripted), or set AGENT_EXECUTABLE in the config"
   SHELL_MODE=1; CMD_GIVEN=1; RUN_CMD=$DEFAULT_CMD
 fi
 # --shell with --cmd is allowed: the command runs attached to your terminal (an
