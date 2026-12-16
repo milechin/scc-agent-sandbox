@@ -314,18 +314,6 @@ live job. See [Known limits](#known-limits).
 - **`software-test`** — evaluate a software-install agent: one package version hidden,
   prior versions readable, Lmod aware. `workloads/software-test/README.md`.
 
-## What an image must provide
-
-- `bash` and a working `singularity exec` target. Nothing else is assumed by the core.
-- For Claude Code, a glibc of at least 2.15 (the centos6 image has older). The gate passes on every SCC image tried, but the
-  agent does not run on all of them: `scc-centos7-2023-06-01`, `scc-ubuntu-18.04-2019-04-08` and
-  `scc-ubuntu-16.04-2018-03-08` ran `claude --version`; `scc-centos6-2020-01-07` fails with
-  `GLIBC_2.14 not found`.
-- A toolchain, if the agent is expected to build anything.
-- Whatever a workload needs: the software-test workload wants a working Lmod, see its README.
-  On `scc-ubuntu-18.04-2019-04-08` its gate fails (the site Lmod needs `/bin/lua`, which that
-  image lacks), so it needs a CentOS/alma image.
-
 ## Known limits
 
 - **The network is open.** The sandbox shares the host network, so anything the agent can

@@ -147,3 +147,5 @@ masked, which is the whole package tree, while the gate reported a clean blind.
   resolves to `/share/module.7`, which is why a `pkg.7` target makes the pilot a real
   test rather than a mock.
 - A toolchain, if the agent is expected to build anything.
+- `/bin/lua`, which the site Lmod needs. `scc-ubuntu-18.04-2019-04-08` lacks it, so `module`
+  errors and the gate fails one check (`loading it reports 'unknown'`); use a CentOS/alma image.

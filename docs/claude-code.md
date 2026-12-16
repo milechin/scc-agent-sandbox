@@ -99,6 +99,11 @@ Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authentic
 sandbox from the environment token alone.
 For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY`, and empty `TOKEN_FILE` in your copy of the agent file.
 
+**Which images it runs on.** The gate passes on every SCC image tried, but Claude Code needs
+glibc 2.15 or newer: `scc-centos7-2023-06-01`, `scc-ubuntu-18.04-2019-04-08` and
+`scc-ubuntu-16.04-2018-03-08` ran `claude --version`; `scc-centos6-2020-01-07` fails with
+`GLIBC_2.14 not found`.
+
 For another agent, copy `agents/TEMPLATE.sh`: the same settings, different values.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
