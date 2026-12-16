@@ -93,11 +93,11 @@ A shell banner names the paths:
 
 ```
   ── sandbox shell ─────────────────────────────────────────────
-   image      scc-centos7-2023-06-01.simg
-   masked     1 path(s)
-   workspace  /path/to/project                 <- your files; writable, and where the agent starts
-   state      .../sandbox_files/<stamp>/homedir <- the sandbox's $HOME; kept after exit
-   mounted    no site directories (add with --ro-dir or RO_DIRS)
+   image               scc-centos7-2023-06-01.simg
+   masked              1 path(s)
+   workspace           /path/to/project   <- your files; writable, and where the agent starts
+   Sandbox's HOME dir  .../sandbox_files/<stamp>/homedir   <- $HOME inside; kept after exit
+   mounted             no site directories (add with --ro-dir or RO_DIRS)
 ```
 
 Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
