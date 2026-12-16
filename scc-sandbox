@@ -17,7 +17,7 @@
 #                       list (/share, /project*, /usr/local ...). Default: NONE -- only the
 #                       image, the workspace and the private home are mounted.
 #   --host-tmpdir       also bind the host's $TMPDIR (the node's job scratch) read-write, for
-#                       work that needs more than the private 64 MB /tmp. The host's /tmp is
+#                       work that wants the node's local scratch rather than the private /tmp. The host's /tmp is
 #                       never bound. Or HOST_TMPDIR=1 in the config, or SANDBOX_HOST_TMPDIR=1.
 #   --lmod              make the `module` command work inside: mounts /usr/local (Lmod and its
 #                       profile) and /share (the module files and package trees) read-only.

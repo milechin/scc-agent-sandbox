@@ -35,39 +35,75 @@ scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code \
                 --cmd "claude -p 'summarise this repo'"                       # scripted
 ```
 
-`--workdir` is the project: it becomes the **writable workspace** (the only place on the shared
-filesystems the agent can write) and the directory the agent starts in, so its project-scope `.claude/` is found there. Everything else — image,
-agent binary, credential, masks, extra mounts — lives in the config, a shell file sourced by
-the command. `scc-sandbox.conf.example` is commented line by line. With neither `--cmd` nor
-`--shell`, `run` starts the agent the config names (`AGENT_BIN` / `AGENT_CMD`) on your
-terminal; `--shell` gives a bare shell, `--shell --cmd STR` runs STR live, and `verify`
-runs the gate and nothing else.
+`--workdir` is the project. Everything else lives in the config, a shell file you name with
+`--config`. `scc-sandbox.conf.example` is commented line by line.
+
+### 1. The default is the most restricted sandbox
+
+With nothing but an image and a `--workdir`, the sandbox contains:
+
+- the image, read-only;
+- your **workdir**: the only place on the shared filesystems the agent can write, and the
+  directory it starts in (so a project-scope `.claude/` there is found);
+- a private, empty `$HOME` (kept in the run directory) and a private `/tmp` (a per-run directory on the run directory's disk, not the host's `/tmp`).
+
+It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real
+home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
+Before every run the **gate** checks all of this, and `run` refuses to start if it fails.
+
+### 2. Setting it up
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
-- **Only the essentials are mounted.** The sandbox has the image, your workdir (writable), your
-  private `$HOME`. The host's `/tmp` is never bound, and its `$TMPDIR` only with `--host-tmpdir`
-  (or `HOST_TMPDIR=1`). The site's shared filesystems (`/share`, `/project*`,
-  `/restricted`, `/net`, `/usr/local` ...) are **not** there unless the config lists them in
-  `RO_DIRS` (or you pass `--ro-dir`); each is then bound read-only. `@scc` stands for the
-  SCC's whole standard list, which `scc-sandbox.conf.example` shows commented out.
 - **Precedence:** flags, then config, then environment, then defaults. Relative paths in the
   config are relative to the config's directory; on the command line, to where you are.
 - **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the sandbox's `PATH`,
-  because the sandbox replaces your real `$HOME` (see below for why this matters).
+  because the sandbox replaces your real `$HOME`, so `~/.local/bin/claude` is not there.
 - **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
-  environment and passed in by name) or `PASS_ENV` (names of variables already set). A
-  value is never on a command line. **For Claude Code, first create a subscription token:
-[Run Claude Code in the sandbox](docs/claude-code.md#1-create-a-subscription-token-once)** (a one-time
-`claude setup-token`, stored in a mode-600 file). See also
-[SANDBOX_PASS_ENV](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment).
+  environment and passed in by name) or `PASS_ENV` (names of variables already set). A value
+  is never on a command line. **For Claude Code, create a subscription token first:**
+  [Run Claude Code in the sandbox](docs/claude-code.md#1-create-a-subscription-token-once)
+  (a one-time `claude setup-token`). See also
+  [SANDBOX_PASS_ENV](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment).
+- **What runs:** with neither `--cmd` nor `--shell`, `run` starts the agent the config names
+  (`AGENT_BIN` / `AGENT_CMD`) on your terminal; `--shell` gives a bare shell,
+  `--shell --cmd STR` runs STR live, `--cmd STR` alone runs it scripted with output captured,
+  and `verify` runs the gate and nothing else.
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
-  that lies inside the workdir it is **masked** from the agent, or the second run could
-  read the first run's transcript; `run.meta` says so.
+  that lies inside the workdir it is **masked** from the agent, or the second run could read
+  the first run's transcript; `run.meta` says so.
 
-`run` runs the gate itself and **refuses to start** if it fails. The gate is given the same
-resolved settings the run uses, so what is verified is what runs.
+### 3. Adding features, least exposure first
+
+Each feature is a line in the config or a flag, and each adds exactly what the table says.
+Nothing is on unless you ask.
+
+| to get | add (config / flag) | what the agent can then see or do |
+|---|---|---|
+| the `module` command | `LMOD=1` / `--lmod` | `/usr/local` and `/share`, read-only |
+| specific shared drives | `RO_DIRS=( /projectnb/myproj )` / `--ro-dir DIR` | those directories, read-only, and everything under them that you can read |
+| **all** the SCC's shared drives | `RO_DIRS=( @scc )` / `--ro-dir @scc` | `/share`, `/project*`, `/rproject*`, `/restricted`, `/net`, `/ad`, `/usr1`–`/usr4`, `/usr/local`, all read-only |
+| more scratch space | `HOST_TMPDIR=1` / `--host-tmpdir` | your node's `$TMPDIR`, **read-write** (never the host's `/tmp`) |
+| `qsub` | `SANDBOX_ALLOW_BATCH=1` in the environment, with `@scc` | see below |
+
+```bash
+# scc-sandbox.conf: start from the most restricted sandbox, then uncomment what you need
+LMOD=1                                  # + the module command
+#RO_DIRS=( /projectnb/myproj )          # + one shared drive
+#RO_DIRS=( @scc )                       # + every SCC drive (includes what LMOD=1 adds)
+```
+
+Everything mounted this way is **read-only**, nested mounts included, and a repeated directory
+is bound once. `--mask PATH` then hides a path *under* a mounted directory (the example in
+[Without a config](#without-a-config-flags-only) does this). `@scc` is a literal keyword, not
+a shell variable.
+
+**`qsub` is the one feature that breaks containment.** It is blocked by default: the SGE root
+is masked and its spool is not mounted. A submitted job runs on the host as you, outside every
+mask, so with it on the agent can write anywhere you can and read what was hidden. The gate
+prints a warning and `run.meta` records `batch_blocked=0`. Whether a live `qsub` works from the
+CentOS 7 image is untested: its SGE clients fail to load their libraries there.
 
 ## Without a config: flags only
 
@@ -184,7 +220,7 @@ and `--note` repeat):
 |---|---|
 | `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
 | `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the writable workspace, and where the agent starts |
-| `--host-tmpdir` | also bind the host's `$TMPDIR` (the node's job scratch) read-write, for work that needs more than the private 64 MB `/tmp`. The host's `/tmp` is never bound, and a `$TMPDIR` that *is* `/tmp` is refused. Config: `HOST_TMPDIR=1`; environment: `SANDBOX_HOST_TMPDIR=1` |
+| `--host-tmpdir` | also bind the host's `$TMPDIR` (the node's job scratch) read-write, for work that wants the node's local scratch disk rather than the private `/tmp` (which lives on the run directory's disk). The host's `/tmp` is never bound, and a `$TMPDIR` that *is* `/tmp` is refused. Config: `HOST_TMPDIR=1`; environment: `SANDBOX_HOST_TMPDIR=1` |
 | `--lmod` | make `module` work inside: mounts `/usr/local` (Lmod and its profile) and `/share` (module files and package trees) read-only, and nothing else. Config: `LMOD=1`. Included in `@scc`, and repeats are dropped. The image's own `/usr/local` is replaced by the host's, and the image needs `/bin/lua` (the ubuntu 18.04 image has none) |
 | `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
@@ -264,7 +300,7 @@ Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
 | this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked where its filesystem is mounted — a workload's answer key is not readable. A run directory inside the workdir is masked too |
-| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run tmpfs, capped at 64 MB, never the host's), and the host's `$TMPDIR` **only if you pass `--host-tmpdir`** |
+| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run directories on the run directory's disk, never the host's), and the host's `$TMPDIR` **only if you pass `--host-tmpdir`** |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
 | process count | capped — `ulimit -u`, your current tasks plus 2048 by default |

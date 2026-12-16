@@ -60,7 +60,7 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #RO_BINDS=( /projectnb/myproj/refs:/projectnb/myproj/refs )
 
 # Also bind the host's $TMPDIR (the node's per-job scratch) read-write, for work that needs more
-# than the private 64 MB /tmp. The host's /tmp is never bound. Named HOST_TMPDIR, not TMPDIR.
+# than the private /tmp (a per-run directory on the run directory's disk). The host's /tmp is never bound. Named HOST_TMPDIR, not TMPDIR.
 #HOST_TMPDIR=1
 
 # The project directory: writable, and where the agent starts. --workdir overrides it.

@@ -100,7 +100,7 @@ SBARGS=( --image "$IMAGE" --name "$NAME"
          # The package tree and the module system live under /share, /usr/local and the
          # project disks: this workload needs the SCC's whole standard set mounted.
          --ro-dir @scc
-         # Builds need more scratch than the private 64 MB /tmp, so bind the node's $TMPDIR
+         # Builds want the node's local scratch rather than the private /tmp, so bind the node's $TMPDIR
          # (never the host's /tmp). Remove this to run a build in the private /tmp only.
          --host-tmpdir
          --probe "$HERE/probes.sh"

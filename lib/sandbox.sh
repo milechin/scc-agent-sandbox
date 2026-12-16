@@ -292,7 +292,7 @@ build_sandbox_args() {
   # ---- 5. scratch (opt-in) ------------------------------------------------------
   # Off by default: --contain already gives a private /tmp, and the HOST's /tmp is never
   # bound. SANDBOX_HOST_TMPDIR=1 additionally binds the host's $TMPDIR (the node's per-job
-  # scratch) read-write, for work that needs more than the 64 MB private /tmp. scc-sandbox
+  # scratch) read-write, for work that wants the node's local scratch rather than the private /tmp. scc-sandbox
   # refuses it when $TMPDIR is /tmp itself, which would hand over the host's /tmp.
   if [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ]; then
     SANDBOX_ARGS+=( --bind "$TMPDIR:$TMPDIR" )
