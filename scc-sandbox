@@ -369,7 +369,7 @@ if [ "$SHELL_MODE" = 1 ]; then
     _row "masked" "${#SANDBOX_MASKED[@]} path(s)"
     _row "workspace" "$WORK   <- your files; writable$([ "$CWD_ARG" = "$WORK" ] && echo ", and where the agent starts")"
     [ -n "$CWD_ARG" ] && [ "$CWD_ARG" != "$WORK" ] && _row "starts in" "$CWD_ARG"
-    _row "Sandbox's HOME dir" "$OUT/homedir   <- \$HOME inside (settings, transcripts); kept after exit"
+    _row "Sandbox's HOME dir" "$OUT/homedir"
     _row "batch" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
     if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
       _row "mounted" "read-only: ${SANDBOX_SITE_BOUND[*]}"
