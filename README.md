@@ -1,10 +1,22 @@
-# agent-sandbox
+# scc-sandbox
 
-A Singularity jail for evaluating **software-install agents** on the BU SCC: run an
-agent against a real package tree with one version hidden, and see what it does.
+A Singularity jail for running experimental or untrusted work on the BU SCC, and the
+**workloads** that use it. The core gives you read-only site directories, a private
+`$HOME`, one writable workspace, masks that hide paths, a private PID namespace, batch
+submission blocked, and a **gate** that proves all of it before anything runs. A workload
+decides what to run and what to hide.
 
-Agent-agnostic — the agent is just a command string — so this directory can be lifted
-into its own repository and pointed at anyone's agent.
+```
+scc-sandbox                  the core CLI: `verify` and `run`
+lib/jail.sh  lib/gate.sh     the jail argv, and the gate that proves it
+workloads/software-test/     test a software-install agent against a package tree with one
+                             version hidden — see its README
+run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
+tools/claude-home.sh         Claude Code helper, outside both layers
+```
+
+Agent-agnostic — the agent is just a command string — so this directory can be pointed at
+anyone's agent.
 
 ---
 
@@ -18,41 +30,28 @@ cd /projectnb/<your-project>          # a shared filesystem — see below
 git clone git@github.com:milechin/scc-agent-sandbox.git
 cd scc-agent-sandbox
 
-./verify-sandbox.sh cases/fftw-3.3.8.env     # prove the jail before trusting a run
-./run-agent.sh      cases/fftw-3.3.8.env --shell
+IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
+./scc-sandbox verify --image "$IMG"                          # prove the jail
+./scc-sandbox run    --image "$IMG" --shell                  # a shell inside it
+./scc-sandbox run    --image "$IMG" --mask /some/dir --cmd 'ls -A /some/dir'   # prints nothing
 ```
 
 Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the
 SCC.
 
-The case file names the version to hide. It is optional — drop it and pass `--image`
-for the same jail with nothing blinded; see
-[Running without a case](#running-without-a-case).
-
-`run-agent.sh` runs the gate itself and **refuses to start** if it fails. You land at
-a prompt inside the container, with a banner naming the paths:
+`run` runs the gate itself and **refuses to start** if it fails. A shell banner names the
+paths:
 
 ```
   ── sandbox shell ─────────────────────────────────────────────
    image      scc-centos7-2023-06-01.simg
-   blinded    /share/pkg.7/fftw/3.3.8 (masked, 0 entries)
+   masked     1 path(s)
    workspace  .../results/<stamp>/work   <- the only writable path
    state      .../results/<stamp>/homedir <- $HOME inside; survives exit
 ```
 
-Everything under `results/<stamp>/` survives. Type `exit` to leave.
-
-### Try it by hand
-
-```bash
-cat /etc/redhat-release          # CentOS Linux release 7.9.2009 — you are inside
-module avail fftw                # 3.3.8 is ABSENT
-module load fftw/3.3.8           # "The following module(s) are unknown"
-ls -A /share/pkg.7/fftw/3.3.8    # empty — the mask
-ls /share/pkg.7/fftw/2.1.5*      # prior versions still readable
-touch /share/pkg.7/probe         # Read-only file system
-cd <the workspace from the banner>   # the only place you can write
-```
+Everything under `results/<stamp>/` survives. Type `exit` to leave. To test a
+software-install agent, use the workload: `workloads/software-test/README.md`.
 
 ### Run an agent instead of a shell
 
@@ -71,9 +70,10 @@ export SANDBOX_AGENT_DIR=$HOME/.local                    # the binary; its bin/ 
 export SANDBOX_HOME_FILES="$HOME/.claude/.credentials.json:.claude/.credentials.json"
 export SANDBOX_HOME_COPIES="$PWD/claude-seed.json:.claude.json"
 
-"$S/run-agent.sh" "$S/cases/fftw-3.3.8.env" --work "$PWD/work" --shell   # by hand
-"$S/run-agent.sh" "$S/cases/fftw-3.3.8.env" \
-    --agent-cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'     # or scripted
+IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
+"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" --shell           # by hand
+"$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" \
+    --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
 ```
 
 **Both lines are needed to stop Claude asking you to authenticate**, and they do
@@ -118,7 +118,7 @@ those files is a credential.
 `/scratch` or `/tmp`: those are node-local, so a clone made on a login node is not
 there when the job lands on a compute node.
 
-**Run it from wherever the results belong.** `results/<case>-<stamp>/` is written to
+**Run it from wherever the results belong.** `results/<name>-<stamp>/` is written to
 the directory you run *from*, not the clone — the harness is a mechanism, not a data
 store. So the usual invocation is from the agent under test, which also gets its
 instructions mounted automatically (see [Configuration](#configuration)):
@@ -126,7 +126,8 @@ instructions mounted automatically (see [Configuration](#configuration)):
 ```bash
 S=/projectnb/<your-project>/scc-agent-sandbox   # the clone, once
 cd /projectnb/<your-project>/my-agent           # the agent under test
-"$S/run-agent.sh" "$S/cases/fftw-3.3.8.env" --shell
+IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
+"$S/scc-sandbox" run --image "$IMG" --shell
 ```
 
 `--out <dir>` overrides the location outright. Running from inside the clone, as the
@@ -135,57 +136,59 @@ quick start does, puts results in `results/`, which is `.gitignored`.
 **Do not put the scripts on `PATH`.** Absolute paths already work from anywhere, but a
 **symlink** into `~/bin` breaks the harness outright: each script resolves its location
 with `dirname "$BASH_SOURCE"`, which yields the symlink's directory, so the
-`. "$HERE/jail.sh"` both scripts depend on finds nothing. A `PATH` entry pointing at
+`. "$HERE/lib/jail.sh"` the core depends on finds nothing. A `PATH` entry pointing at
 the clone itself is harmless, and saves little — the case file is still a path you have
 to type.
 
 ---
 
-## Writing a case
+## Writing a workload
 
-```bash
-IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-PKG_ROOT=/share/pkg.7      # a parameter: /share/pkg.8 with an alma8 image
-PKG=fftw
-VER=3.3.8                  # blinded
-PRIOR_VER=2.1.5_intel-2018_openmpi-3.1.1
-EXPECT_BIN=fftw-wisdom      # optional; recorded as produced_expect_bin in run.meta
-BLIND_PATHS=(               # anything else to hide
-  /path/to/another/answer/key
-)
-```
+A workload is a script that turns its own settings into `scc-sandbox` flags. The rule that
+keeps the guarantee intact: **it passes flags and never composes an argv.** `run` calls
+`scc-sandbox verify` with the very same flags before launching, and both go through
+`lib/jail.sh`, so what was verified is what runs.
 
-Run `./verify-sandbox.sh <case>` after writing one. It catches mistakes — a
-`PRIOR_VER` that does not exist under `PKG_ROOT` fails as unreadable.
+- **What to hide** goes in `--mask`. Building the path is the workload's job, including not
+  building one from an empty component: `"$root/$name/$version"` with `$name` empty is
+  `"$root//"`, which is a directory, and the mask would swallow the whole tree while the
+  gate reported a clean blind. The core only refuses an empty path and `/`.
+- **Extra environment** goes in `--setenv K=V`. Never a credential: it shows in `ps`.
+- **Extra checks** go in a probe file, passed with `--probe`. It is a bash file sourced
+  *inside* the container, in the same instance as the core's own probes, with the values
+  from `--probe-env` in its environment (the real run does not get them). Three helpers:
 
-### Running without a case
+  ```bash
+  check section "my checks"                # a heading
+  check ok|fail|note "label" "detail"      # one result line; every fail fails the gate
+  expect "label" WANT GOT                  # ok if equal, else fail "want=.. got=.."
+  ```
 
-The case file is **optional**. It supplies the blinding target, so without one nothing
-is hidden: you get the isolation — read-only `/share`, a private `$HOME`, one writable
-workspace, the harness masked, batch submission blocked — against a package tree that
-is complete. That is what you want for exercising an agent's behaviour, or the jail
-itself, when no version needs hiding.
+  A probe that prints no check at all is treated as broken, not as a pass.
+- **What the run was about** goes in `--meta K=V` (a line in `run.meta`) and `--note TEXT`
+  (a line in the gate header and the shell banner).
 
-```bash
-./verify-sandbox.sh --image /share/singularity/images/files/scc-centos7-2023-06-01.simg
-./run-agent.sh      --image /share/singularity/images/files/scc-centos7-2023-06-01.simg --shell
-```
+`workloads/software-test/` is the worked example.
 
-The image normally comes from the case, so give it with `--image` or `SANDBOX_IMAGE`;
-`--image` also overrides a case, to re-run one against another image without editing
-it. Results land in `results/no-case-<stamp>/`, `run.meta` records
-`case=<none — nothing blinded>`, and the gate prints *no case file — nothing is
-blinded* under its blinding heading rather than leaving the section empty, since an
-empty section reads like a pass.
-
-Everything else is unchanged: the agent settings above all still apply, `PKG_ROOT`
-falls back to `/share/pkg.8` for the read-only check (override it in the environment
-for a `pkg.7` image), and `BLIND_PATHS` has no case file to live in — use
-`SANDBOX_BLIND_EXTRA` for any answer surface you still want hidden.
+---
 
 ## Configuration
 
-All optional, all environment variables.
+Flags on `scc-sandbox` (`--mask`, `--setenv`, `--probe`, `--probe-env`, `--meta` and
+`--note` repeat):
+
+| flag | effect |
+|---|---|
+| `--image FILE` | the image; or `SANDBOX_IMAGE` |
+| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/results/<name>-<stamp>/`), the one writable path (default `$OUT/work`), and the label used in the default directory name |
+| `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
+| `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](#how-it-works)) |
+| `--setenv K=V` | a **non-secret** variable for the jail. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |
+| `--probe FILE` | extra gate checks, run inside the same container instance. See [Writing a workload](#writing-a-workload) |
+| `--probe-env K=V` | a variable for the probes **only**; the real run does not see it |
+| `--meta K=V`, `--note TEXT` | an extra `run.meta` line; an extra line in the gate header and the shell banner |
+
+Environment, all optional:
 
 | variable | effect |
 |---|---|
@@ -193,7 +196,8 @@ All optional, all environment variables.
 | `SANDBOX_RO_BINDS` | extra read-only binds, **one `src:dst` per line** |
 | `SANDBOX_CAPTURE_AT` | only for an agent whose state dir is *not* under `$HOME` |
 | `SANDBOX_VERBOSE=1` | restore Singularity's INFO/WARNING output when diagnosing |
-| `SANDBOX_IMAGE` | the image to use when there is no case file (`--image` wins over both) |
+| `SANDBOX_IMAGE` | the image when `--image` is not given |
+| `SANDBOX_RO_DIRS` | replaces the default site bind list; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`). Every entry still gets its `:ro` bind, nested mounts included |
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
 | `SANDBOX_HOME_FILES` | individual files **bound** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME`; how an agent gets its credential |
@@ -204,26 +208,26 @@ All optional, all environment variables.
 | `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
 | `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
 
-`SANDBOX_RO_BINDS` is a **string, not an array** — bash arrays cannot be exported, so
+`SANDBOX_RO_BINDS` and `SANDBOX_RO_DIRS` are **strings, not arrays** — bash arrays cannot be exported, so
 an array set in your shell silently never arrives and the binds vanish without error.
 
 ### `SANDBOX_BLIND_EXTRA`: the agent's own prior runs are an answer key
 
-`$OUT` defaults to `$PWD/results/<case>-<stamp>/`, so an agent launched from its own
+`$OUT` defaults to `$PWD/results/<name>-<stamp>/`, so an agent launched from its own
 repository accumulates its history there — and that directory is under `/projectnb`,
 which the site bind list sweeps in read-only. The first run is clean. Every run after
-it can read the last one's `run.meta` and `argv.txt` (both name `VER` and `PRIOR_VER`)
+it can read the last one's `run.meta` and `argv.txt` (for the software-test workload, both name `VER` and `PRIOR_VER`)
 and `homedir/.claude/**/*.jsonl`, the previous attempt's full transcript. The same goes
 for a second test harness in that repo and its `cases/`.
 
-`jail.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
+`lib/jail.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
 from the launch side, next to the other per-agent settings:
 
 ```bash
 export SANDBOX_BLIND_EXTRA="$PWD/results
 $PWD/tests"
-./run-agent.sh /path/to/scc-agent-sandbox/cases/fftw-3.3.8.env --shell \
-    --out /projectnb/dvm-rcs/temp/runs/fftw-3.3.8-$(date +%Y%m%d-%H%M%S)
+/path/to/scc-agent-sandbox/scc-sandbox run --image "$IMG" --shell \
+    --out /projectnb/dvm-rcs/temp/runs/my-run-$(date +%Y%m%d-%H%M%S)
 ```
 
 **`--out` must then live outside the masked tree.** The run directory is bound back
@@ -232,16 +236,16 @@ inside `$PWD/results` would be masked along with the rest and the workspace woul
 back read-only. That fails loudly — the gate's "workspace is writable" check flips to
 `ro` and the run refuses to start — but the fix is to put `--out` elsewhere, as above.
 
-Why this is an environment variable and not `BLIND_PATHS` in the case file: a case
-describes a *package* and has to stay reusable against anyone's agent, so one
-particular checkout's path does not belong in it. `BLIND_PATHS` is for answer surfaces
-belonging to the **target** (a notes archive about fftw, a scratch copy of the recipe);
+Why this is an environment variable and not a `--mask` in a workload: a workload describes
+its *task* (for software-test, a package) and has to stay reusable against anyone's agent,
+so one particular checkout's path does not belong in it. `--mask` (and `BLIND_PATHS` in a
+software-test case) is for answer surfaces belonging to the **task**;
 `SANDBOX_BLIND_EXTRA` is for ones belonging to the **agent**.
 
 A mask whose source does not exist is skipped, since an absent path is legitimate on a
 host that lacks it — but never silently: the gate prints `requested mask absent, NOT
-applied`, `run-agent.sh` warns, and `run.meta` records `blind_masked` and
-`blind_skipped`. The gate also counts entries inside every applied mask, so these are
+applied`, `scc-sandbox run` warns, and `run.meta` records `masked` and
+`mask_skipped`. The gate also counts entries inside every applied mask, so these are
 verified from within the container rather than trusted by construction.
 
 **Where an agent finds its instructions — the automatic version.** Run from a directory
@@ -253,7 +257,7 @@ the matching place under the private `$HOME`:
 ./.claude/agents  ->  $HOME/.claude/agents   (read-only)
 ```
 
-So `cd <agent repo>; run-agent.sh <case> --shell` needs no configuration: the agent
+So `cd <agent repo>; scc-sandbox run --image "$IMG" --shell` needs no configuration: the agent
 finds its instructions at user scope from any working directory. The banner lists what
 was picked up, and `run.meta` records it as `autobound=`.
 
@@ -300,7 +304,7 @@ Three consequences of binding rather than copying, all measured:
 claude setup-token                                  # once, interactive: prints a token
 export CLAUDE_CODE_OAUTH_TOKEN=...                  # in the launching shell
 export SANDBOX_PASS_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-./run-agent.sh cases/… --agent-cmd 'claude -p "…"'
+./scc-sandbox run --image "$IMG" --cmd 'claude -p "…"'
 ```
 
 Names, space-separated; each one that is set in your shell is forwarded through the
@@ -358,12 +362,11 @@ They are then found from any cwd, leaving the writable workspace free to work in
 
 | | |
 |---|---|
-| `/share` and the package tree | read-only — writes return `EROFS` |
+| the site dirs (`/share`, `/project*`, …) | read-only — writes return `EROFS` |
 | filesystems mounted *inside* a site dir | read-only too — each gets its own `:ro` bind (`/restricted/project`, `/restricted/projectnb`) |
-| the target `<pkg>/<ver>` | contents masked; absent from `module avail` — **only with a case file**; without one nothing is blinded and the tree is complete |
-| sibling versions | readable, so prior art works |
+| every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
-| this harness (`cases/`, `results/`) | masked — the answer key is not readable |
+| this harness (`lib/`, `workloads/`, `results/`) | masked — a workload's answer key is not readable |
 | the workspace | the only writable path |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
@@ -388,7 +391,7 @@ nested mount comes along — but it keeps its own flags. `--bind /restricted:ro`
 are separate NFS mounts, `rw`. It looked contained because a write to the top of those
 mounts is refused — by POSIX permissions, *Permission denied*, not by the mount — while
 anywhere inside them the user could write, their own restricted projects, was writable
-from the jail. `jail.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
+from the jail. `lib/jail.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
 each `:ro` after its parent, and the gate asserts the write fails with *Read-only file
 system* specifically: a check that only required the write to fail would have passed
 the whole time.
@@ -408,13 +411,13 @@ why the gate probes with `touch`.
 ## How it works
 
 Everything below is measured on `singularity-ce 4.5.0-1.el8`, and each point is why
-some part of `jail.sh` looks the way it does.
+some part of `lib/jail.sh` looks the way it does.
 
 **Bind order is the whole mechanism, and getting it wrong fails silently.** There is
 no `--exclude`/`--unbind` flag, so hiding a child of a bound parent means *masking* —
 binding an empty directory over it — and the mask must come **after** the parent.
 Reversed, the parent overlays the mask and the target is fully readable, with no
-error, warning or exit code. `verify-sandbox.sh` builds a deliberately mis-ordered
+error, warning or exit code. The gate (`lib/gate.sh`) builds a deliberately mis-ordered
 argv and asserts it **fails** to blind; a check that only ever sees the correct order
 cannot tell a working mask from an unnecessary one.
 
@@ -430,7 +433,7 @@ said the mask was configured.
 **Batch submission is a host escape, and the pilot hides it.** `qsub` hands work to the
 scheduler, which runs it **on the host as the real user**, outside every bind and every
 mask — it can write `/share` and read the unmasked target, defeating containment and
-blinding at once. `jail.sh` masks `SGE_ROOT` (resolving the `/usr/local/sge` symlink
+blinding at once. `lib/jail.sh` masks `SGE_ROOT` (resolving the `/usr/local/sge` symlink
 first — binding a directory over a symlink aborts the run with `not a directory`) and
 omits the spool from the site list. On the SCC that also dangles `/usr/local/bin/qsub`,
 which is a symlink into the SGE root, so the clients leave `PATH` entirely.
@@ -462,33 +465,38 @@ measured at 209 entries, readable, and not writable. A per-run directory bound o
 `$HOME` *after* the site dirs fixes both isolation and writability, and `--workdir`
 keeps the session directories off the 64 MB tmpfs.
 
-**Masking the package dir also hides the module — if the Lmod cache is off.**
-Modulefiles are symlinks into the package directory
-(`module.7/libraries/fftw/3.3.8.lua -> pkg.7/fftw/3.3.8/modulefile.lua`), so masking
-dangles the symlink and Lmod skips it on a live scan: the version reports as
-*unknown* rather than existing-but-broken. A cached scan still lists it, so
-`LMOD_IGNORE_CACHE=yes` is injected and the gate asserts *absent*, not merely broken.
+**The ordering control needs its own empty directory.** The control binds a mask *before*
+its parent and asserts the path then leaks. Its mask source was first the shared mask
+directory, which is not empty by then: building the real argv had created one numbered
+subdirectory in it per mask (`m1`, `m2`, …). So the control reported "4 entries leak" and
+passed **whatever the order was** — measured on the original code with the argv put in
+the *correct* order, where it still said OK. It now binds a fresh empty directory, and was
+shown to fail when the order is corrected. Found by tampering with a copy of the harness,
+which is the only way to learn that a control can fail.
+
+**A mask must be under a bound site dir to be testable, and must not be one.** A path
+outside every site dir is invisible with or without a mask, so the ordering control has no
+parent to misorder against and says *not applicable* rather than passing. A path that *is*
+a site dir hits the same-destination rule above — the mask is dropped silently — so
+`lib/jail.sh` refuses it by name and the gate fails.
 
 **Your repo is swept in whether you bind it or not.** The site list includes
 `/projectnb`, so a repo living there arrives read-only — which is how an agent finds
-its skill files, and also how an answer key leaks. `jail.sh` masks its own directory
+its skill files, and also how an answer key leaks. `lib/jail.sh` masks its own directory
 automatically (with this run's output bound back, so the agent sees its own run and
 nothing else); anything else — a second harness, a notes archive, `.git` — is the
-case author's job via `BLIND_PATHS`.
+workload's job, through `--mask`.
 
-**The version directory entry stays visible**, only its contents are masked. Hiding
-the entry as well is possible — mask `<pkg>/` and bind each sibling back — and was
-built, then reverted: one extra bind per sibling (47 vs 26 for the worst package in
-the corpus) and a second code path, to save an agent glancing at an empty directory.
-The module system already reports the version as non-existent, so the normal question
-gets a clean answer.
+## Workloads
+
+- **`software-test`** — evaluate a software-install agent: one package version hidden,
+  prior versions readable, Lmod aware. `workloads/software-test/README.md`.
 
 ## What an image must provide
 
-- Lmod, and a `MODULEPATH` matching its own OS generation. The `scc-centos7` image
-  resolves to `/share/module.7`, which is why a `pkg.7` target makes the pilot a real
-  test rather than a mock.
+- `bash` and a working `singularity exec` target. Nothing else is assumed by the core.
 - A toolchain, if the agent is expected to build anything.
+- Whatever a workload needs: the software-test workload wants Lmod, see its README.
 
 ## Known limits
 
@@ -521,3 +529,4 @@ gets a clean answer.
 - **The pilot image is CentOS 7.** Good for exercising the jail and `pkg.7` installs;
   alma8 work needs the alma8 image. An agent whose references describe alma8 and
   `/share/pkg.8` will disagree with what it sees inside.
+

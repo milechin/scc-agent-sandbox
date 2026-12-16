@@ -4,12 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 # scc-agent-sandbox
 
-A Singularity jail for evaluating **software-install agents** on the BU SCC. Run an
-agent against a real package tree with one version hidden and see what it does.
+A general Singularity jail for running experimental or untrusted work on the BU SCC
+(`scc-sandbox`), plus **workloads** that sit on top of it. The first and only workload,
+`workloads/software-test/`, evaluates **software-install agents**: run an agent against a
+real package tree with one version hidden and see what it does.
 
-`README.md` documents the behaviour and every gotcha, all measured rather than
-assumed. This file carries what the README does not: how to work on it, what is
-still open, and what was tried and rejected.
+`README.md` documents the core's behaviour and every gotcha, all measured rather than
+assumed; `workloads/software-test/README.md` documents the workload. This file carries
+what they do not: how to work on it, what is still open, and what was tried and rejected.
 
 ## Origin
 
@@ -22,29 +24,52 @@ agent-agnostic and was never meant to replace it.
 
 ## Architecture
 
-Three bash files and a case file. No build, no dependency install, no test framework —
-everything runs from a compute node with `$NSLOTS` set.
+Two layers. No build, no dependency install, no test framework — everything runs from a
+compute node with `$NSLOTS` set.
 
-- **`jail.sh`** — the only place that composes an argv. Sourced (not executed) by both
-  other scripts, so verification and running use literally the same mounts; if they
-  diverge, the gate stops proving anything about the run. `build_sandbox_args` fills
-  three globals: `SANDBOX_ARGS` (the `singularity exec …` argv, image last),
-  `SANDBOX_ENV` (`SINGULARITYENV_*` pairs passed via `env`), `SANDBOX_BLINDED`.
-  Its second function, `build_sandbox_args_misordered`, exists solely as the gate's
-  negative control.
-- **`verify-sandbox.sh`** — the gate. Runs every probe inside *one* container instance
-  so it tests the real composed mount set, then re-runs the mis-ordered argv and
-  asserts the target **leaks**. Exit non-zero means do not run an agent.
-- **`run-agent.sh`** — invokes the gate first and refuses to start if it fails, then
-  execs the same jail with either `/bin/bash -l` (`--shell`) or `-lc "$AGENT_CMD"`.
+**The core** knows nothing about packages, Lmod or case files. A workload talks to it only
+through the `scc-sandbox` CLI:
+
+- **`scc-sandbox`** — `verify` and `run`. `run` calls `scc-sandbox verify` with the *same
+  flags* before launching and refuses to start if it fails; flags: `--image --out --work
+  --name --shell --cmd --mask --setenv --probe --probe-env --meta --note`. `verify`
+  accepts and ignores `--out/--work/--shell/--cmd` so `run` can forward its whole flag
+  list unchanged.
+- **`lib/jail.sh`** — the only place that composes an argv. Sourced (not executed) by
+  `scc-sandbox`, so verification and running use literally the same mounts; if they
+  diverge, the gate stops proving anything about the run. `build_sandbox_args <image>
+  <work> <out> <emptydir> [mask…]` fills `SANDBOX_ARGS` (the `singularity exec …` argv,
+  image last), `SANDBOX_ENV` (`SINGULARITYENV_*` pairs passed via `env`), and
+  `SANDBOX_MASKED` / `SANDBOX_MASK_SKIPPED` / `SANDBOX_MASK_SAMEDST`. Its second function,
+  `build_sandbox_args_misordered`, exists solely as the gate's negative control.
+- **`lib/gate.sh`** — the gate. Runs every probe inside *one* container instance so it
+  tests the real composed mount set. Core probes are a heredoc fed by `SBX_*` environment
+  variables and list files under `$OUT/probes/` (never spliced into a quoted string);
+  workload probes are sourced from `$OUT/probes/NN.sh`. Exit non-zero means do not run.
+
+**A workload** passes flags and never composes an argv — the rule that keeps the
+"verified is what runs" guarantee. `workloads/software-test/`:
+
+- **`software-test.sh`** — `run`/`verify`; turns a case (or flags) into a target mask,
+  `--setenv LMOD_IGNORE_CACHE=yes`, `--probe probes.sh`, `--probe-env`, `--meta`, `--note`.
+  Owns the `PKG`/`VER` guard and the `EXPECT_BIN` check.
+- **`probes.sh`** — in-container checks: `module`, package root read-only, target hidden
+  and reported *unknown*, prior version readable, `cases/` masked. Emits `check`/`expect`.
 - **`cases/*.env`** — sourced shell: `IMAGE`, `PKG_ROOT`, `PKG`, `VER`, `PRIOR_VER`,
-  optional `EXPECT_BIN` and `BLIND_PATHS=()`. **Optional**: both scripts run without
-  one given `--image`/`SANDBOX_IMAGE`, blinding nothing and verifying everything else.
-  When adding a blinding-dependent check, gate it on `$SANDBOX_BLINDED` or `$CASE` —
-  and make the no-case path *say* it blinded nothing. Empty `PKG`/`VER` are a live
-  input now, not an impossible state: `"$pkg_root/$pkg/$ver"` collapses to
-  `"$pkg_root//"`, which exists, so an unguarded `-d` test masks the entire package
-  tree while the gate reports a clean blind.
+  optional `EXPECT_BIN` and `BLIND_PATHS=()`. **Optional**: a run works without one given
+  `--image`/`SANDBOX_IMAGE`, blinding nothing and verifying everything else — and the
+  no-case path *says* it blinded nothing. Empty `PKG`/`VER` are a live input:
+  `"$PKG_ROOT/$PKG/$VER"` collapses to `"$PKG_ROOT//"`, which exists, so an unguarded `-d`
+  test masks the entire package tree while the gate reports a clean blind. The core cannot
+  catch this (it only sees a path), which is why the guard lives in the workload.
+- **`run-agent.sh`, `verify-sandbox.sh`** (repo root) — thin wrappers for the above, kept
+  so old invocations work. The bundled case moved from `cases/` to
+  `workloads/software-test/cases/` and the old path is intentionally gone.
+
+**Workload probes must not leak into the real run.** `--probe-env` values reach the gate's
+container only; `--setenv` reaches both. Putting a value the agent must not see (a version
+name, a prior version) in `--setenv` would hand it over. Credentials never go through
+either flag: they sit on the `env` command line and show in `ps` and `argv.txt`.
 
 **Bind order is the entire security model.** Singularity has no `--exclude`; hiding a
 child of a bound parent means binding an empty directory over it, and the mask must be
@@ -67,7 +92,7 @@ the jail saw ~284 host processes, and `/proc/<pid>/root/share/pkg.7/<pkg>/<ver>`
 same-user process outside listed the **unmasked** target (a process's root is its own
 mount namespace, where no mask exists); `/proc/<pid>/environ` of those processes was
 readable too. Every other probe asked about a path in the jail's own view, so the gate
-passed throughout. `jail.sh` passes `--pid --ipc`, and the gate asserts the leak through
+passed throughout. `lib/jail.sh` passes `--pid --ipc`, and the gate asserts the leak through
 `/proc` plus a negative control that rebuilds the argv without them and requires the leak
 to reappear. When adding an isolation control, ask what *other* route reaches the thing
 it guards.
@@ -129,17 +154,26 @@ inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),
 ## Commands
 
 ```bash
-./verify-sandbox.sh cases/fftw-3.3.8.env                  # the gate — after ANY jail.sh change
-./run-agent.sh      cases/fftw-3.3.8.env --shell          # interactive, inside the jail
-./run-agent.sh      cases/fftw-3.3.8.env --agent-cmd '…'  # scripted; output captured to $OUT
-SANDBOX_VERBOSE=1 ./verify-sandbox.sh cases/…             # restore Singularity INFO/WARNING
-shellcheck jail.sh run-agent.sh verify-sandbox.sh         # sources carry shellcheck directives; not installed by default
+IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
+./scc-sandbox verify --image $IMG                         # the core gate — after ANY lib/ change
+./scc-sandbox run    --image $IMG --mask DIR --cmd '…'    # a workload-free run
+C=workloads/software-test/cases/fftw-3.3.8.env
+./verify-sandbox.sh $C                                    # the gate with the software-test checks
+./run-agent.sh      $C --shell                            # interactive, inside the jail
+./run-agent.sh      $C --agent-cmd '…'                    # scripted; output captured to $OUT
+SANDBOX_VERBOSE=1 ./verify-sandbox.sh $C                  # restore Singularity INFO/WARNING
+shellcheck scc-sandbox lib/*.sh workloads/software-test/*.sh   # sources carry shellcheck directives; not installed by default
 ```
 
 The gate needs a compute node (`$NSLOTS` set) and the pilot image; it is read-only with
-respect to `/share`. There is no single-test runner: the gate is one script and prints per-check `ok`/`FAIL`
-lines. To iterate on one check, edit the probe block in `verify-sandbox.sh` — all probes
-share one container invocation on purpose.
+respect to `/share`. There is no single-test runner: the gate is one function and prints
+per-check `ok`/`FAIL` lines. To iterate on one check, edit the probe heredoc in
+`lib/gate.sh` (core) or `workloads/software-test/probes.sh` (workload) — all probes share
+one container invocation on purpose.
+
+**Check a refactor against a baseline.** Save the gate's output from the commit you start
+from (with and without a case), then compare the *check labels*, not just the pass count:
+a moved check can vanish while the count still looks right.
 
 ## Working agreements
 
@@ -157,19 +191,26 @@ These came out of building it, usually the hard way.
   omitted from that list instead — measured four ways when the SGE spool stayed
   readable with a mask sitting in the argv doing nothing. Before adding a mask, check
   whether its target is its own bind destination.
-- **A gate that cannot fail proves nothing.** `verify-sandbox.sh` builds a
-  deliberately mis-ordered argv and asserts it *fails* to blind. Any new check should
-  be able to answer "would this fire if the thing it guards broke?" — twice a check
-  passed while the failure it existed to catch was live.
+- **A gate that cannot fail proves nothing.** `lib/gate.sh` builds a deliberately
+  mis-ordered argv and asserts it *fails* to blind. Any new check should be able to
+  answer "would this fire if the thing it guards broke?" — three times a check passed
+  while the failure it existed to catch was live. The third was this very control: its
+  mask source was the shared mask directory, which holds `m1…mN` by then, so it "leaked"
+  whatever the order was. It was only found by **tampering with a throwaway copy** of the
+  harness (putting the argv in the correct order) and watching the gate stay green. Do
+  that for any new control: break the thing it guards in a copy, and see it go red.
 - **Test the default configuration.** Two bugs shipped because testing always passed
   `--out` somewhere convenient, so the default path — the one everyone actually uses —
   was the single configuration never exercised. The gate now runs in the same layout
   as a real run for this reason.
 - **Stay agent-agnostic.** The agent is a command string. No knowledge of a particular
   skill, prompt, or reference layout belongs here, or the repo stops being liftable
-  to someone else's agent. Anything installation-specific goes in a case file.
+  to someone else's agent. Anything task-specific (a package tree, Lmod, a case) belongs
+  in a workload, never in `lib/` or `scc-sandbox`; the core takes masks, environment
+  pairs and probe files and does not know what they are for.
 - **Corrections belong in the file, not just the fix.** Where an earlier claim was
-  wrong, the file says so (see the correction note in `cases/fftw-3.3.8.env`), so
+  wrong, the file says so (see the correction note in
+  `workloads/software-test/cases/fftw-3.3.8.env`), so
   nobody re-derives a conclusion that was already tested and discarded.
 
 ## Open items
@@ -179,7 +220,7 @@ These came out of building it, usually the hard way.
    `/share/pkg.8`. When that image exists, a case only needs `IMAGE=` and
    `PKG_ROOT=/share/pkg.8` changed.
 2. **The batch block needs alma8 to be proven.** `qsub` is a host escape — a job runs
-   outside every mask, so it breaks containment and blinding together — and `jail.sh`
+   outside every mask, so it breaks containment and blinding together — and `lib/jail.sh`
    now masks `SGE_ROOT` and omits the spool. But on the CentOS 7 pilot the SGE clients
    already fail with `libssl.so.1.1: cannot open shared object file`, so the gate
    asserts the mask is in place and cannot assert that a live `qsub` is refused. Same
@@ -192,9 +233,11 @@ These came out of building it, usually the hard way.
    concluding either way; it is the main capability this backend might add.
 4. **`SANDBOX_RO_BINDS` is unchecked.** Optional and per-agent, so a typo in a source
    path fails silently. An assertion that each `src` exists would be cheap.
-5. **BU-specific by construction.** The site bind list, `/share/pkg.N`, and the image
-   path are baked into `jail.sh`. Fine for RCS; if outside contributors are wanted,
-   those want to become configuration — easier before people fork it.
+5. **BU-specific by construction, and now deliberately so.** The core is named
+   `scc-sandbox` and the site bind list is its default, overridable with
+   `SANDBOX_RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
+   and its cases. Making the site profile fully external for other institutions was
+   considered and declined for now — scope is other SCC uses only.
 6. **Interactive mode with `SANDBOX_PASS_ENV` is untested.** Scripted `claude -p`
    authenticates inside the jail from `CLAUDE_CODE_OAUTH_TOKEN` alone (measured, no
    credential file bound). `--shell` with the TUI still needs the `SANDBOX_HOME_COPIES`
@@ -207,7 +250,7 @@ These came out of building it, usually the hard way.
   and was reverted deliberately. It costs one bind per sibling version — 47 versus 26
   for the worst package in the corpus — and adds a second code path, to stop an agent
   glancing at an empty directory. The module system already reports the version as
-  non-existent, so the normal question gets a clean answer. `jail.sh` keeps a comment
+  non-existent, so the normal question gets a clean answer. `lib/jail.sh` keeps a comment
   where the code would go.
 - **Network isolation and a credential proxy** were measured and declined by the
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
@@ -222,6 +265,13 @@ These came out of building it, usually the hard way.
   what it compiles. Claude Code's own permission/sandbox mode would change the agent
   under test, against the agent-agnostic rule. Capability drop, `no_new_privs` and
   seccomp were checked: `CapEff` already 0 and `NoNewPrivs` 1, `Seccomp` 0 (no filter).
+- **The core as a sourced library instead of a CLI** was considered; the maintainer chose
+  the CLI so workloads are decoupled from `lib/`. The cost is that the "verify and run share
+  one argv" guarantee now rests on `scc-sandbox run` forwarding its exact flags to
+  `scc-sandbox verify`, and on workloads never composing an argv.
+- **Case files in `cases/` at the root** (kept via a symlink or left in place) were
+  declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
+  now `workloads/software-test/cases/fftw-3.3.8.env`. The wrappers still take any path.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
   read-write, which is right for interactive work and wrong for a jail. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.
