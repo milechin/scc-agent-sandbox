@@ -7,16 +7,17 @@ submission blocked, and a **gate** that proves all of it before anything runs. A
 decides what to run and what to hide.
 
 ```
-scc-sandbox                  the command: `verify` and `run`, from flags or a --config FILE
+scc-sandbox                  the one command: runs by default, `verify` only checks; flags or --config FILE
 scc-sandbox.conf.example     a commented project config to copy; install.sh puts the command on PATH
-lib/sandbox.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
+agents/                      one small settings file per agent (claude.sh, TEMPLATE.sh), for --agent
+lib/sandbox.sh  lib/gate.sh  the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
 docs/                        claude-code.md, agent-settings.md, how-it-works.md — the long form
 ```
 
-Agent-agnostic — the agent is just a command string — so this directory can be pointed at
-anyone's agent.
+Agent-agnostic: the sandbox knows no agent. What is specific to one (its executable, arguments
+and token) lives in a settings file in `agents/`, so it can be pointed at anyone's agent.
 
 ---
 
@@ -51,7 +52,7 @@ With nothing but an image and a `--workdir`, the sandbox contains:
 
 It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real
 home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
-Before every run the **gate** checks all of this, and `run` refuses to start if it fails.
+Before every run the **gate** checks all of this, and a run refuses to start if it fails.
 
 ### 2. Edit the config: one line is required
 
@@ -141,8 +142,8 @@ cd scc-agent-sandbox
 
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ./scc-sandbox verify --image "$IMG"                          # prove the sandbox
-./scc-sandbox    --image "$IMG" --shell                  # a shell inside it
-./scc-sandbox    --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
+./scc-sandbox --image "$IMG" --shell                         # a shell inside it
+./scc-sandbox --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
 ```
 
 Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the
@@ -165,10 +166,10 @@ software-install agent, use the workload: `workloads/software-test/README.md`.
 ### Agents
 
 An agent is a small settings file in `agents/`, one per agent, holding what is specific to it:
-its **executable**, its **arguments**, its **token** and the instruction directory it looks for.
+its **executable**, its **arguments** and its **token**.
 `--agent NAME` reads `agents/NAME.sh` and turns those settings into the same flags you could
 give by hand (so the sandbox is still composed in one place and the gate checks exactly what
-runs). With `--agent` and no `--shell`/`--cmd`, `run` starts the agent live on your terminal:
+runs). With `--agent` and no `--shell`/`--cmd`, the agent starts live on your terminal:
 
 ```bash
 scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude                    # Claude Code, live
@@ -224,7 +225,7 @@ their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
 ## Writing a workload
 
 A workload is a script that turns its own settings into `scc-sandbox` flags. The rule that
-keeps the guarantee intact: **it passes flags and never composes an argv.** `run` calls
+keeps the guarantee intact: **it passes flags and never composes an argv.** a run calls
 `scc-sandbox verify` with the very same flags before launching, and both go through
 `lib/sandbox.sh`, so what was verified is what runs.
 
@@ -272,7 +273,7 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
-| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | `run`, one is required: a shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
+| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | one is required, unless `--agent` starts the agent: a shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
 | — | `--out DIR`, `--work DIR`, `--cwd DIR` | `run`: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
 | — | `--agent NAME\|PATH`, `-- ARGS` | `run`/`verify`: load an agent's settings file (`agents/NAME.sh`, or a path); arguments after `--` go to the agent |
 | — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |
@@ -305,8 +306,11 @@ nothing to sit on and is skipped.
 - **An agent's own prior runs** are an answer key: its `sandbox_files/` is masked for you when
   the run directory lies inside `--workdir`, and any other path of that kind goes in `MASKS`.
 - **A project's own `.claude/` (skills, sub-agents)** needs nothing: the agent starts in `--workdir`
-  and finds it there as project scope. (An automatic read-only mount of it under the private
-  `$HOME` was built and removed: it only made Claude list each skill twice.)
+  and finds it there as project scope. It is writable, like the rest of the workdir. To stop the
+  agent editing its skills, bind them read-only: `--ro-bind DIR/.claude/skills:DIR/.claude/skills`
+  (and `agents`), with `DIR` the full path of the workdir. Measured: writes there fail with
+  `EROFS` and the skills still load. (An automatic mount under the private `$HOME` was built and
+  removed: it only made Claude list each skill twice.)
 - **A credential** goes in by name (an agent's `TOKEN_FILE`, or `--pass-env`); the value is never
   on a command line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 
