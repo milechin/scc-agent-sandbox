@@ -38,8 +38,10 @@
 #
 # With neither --shell nor --cmd, `run` starts the AGENT named in the config (AGENT_CMD, or
 # the basename of AGENT_BIN) interactively; with no config either, it refuses.
-# Precedence: flags > config > environment > defaults. Relative paths inside the config are
-# relative to the config's directory; relative paths on the command line, to where you are.
+# Combining: a single value (image, workdir, name) is flag > config > environment; a list
+# (RO_DIRS, MASKS, SETENV) is config + flags added together (and replaces SANDBOX_RO_DIRS); a
+# switch (LMOD, HOST_TMPDIR) is on if any layer turns it on. Relative paths inside the config
+# are relative to the config's directory; on the command line, to where you are.
 #
 # `run` runs the gate first and REFUSES TO START if it fails. It does so by calling
 # `scc-sandbox verify` with the very same resolved settings, and both go through

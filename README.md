@@ -51,25 +51,31 @@ It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/loca
 home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
 Before every run the **gate** checks all of this, and `run` refuses to start if it fails.
 
-### 2. Setting it up
+### 2. Edit the config: three lines are required
+
+Copy `scc-sandbox.conf.example` and check **three lines**. Everything else in it is commented
+out, and optional.
+
+| setting | needed when | what to put |
+|---|---|---|
+| `IMAGE` | always | the Singularity image. The example's `scc-centos7-2023-06-01.simg` works on the SCC as is |
+| `AGENT_BIN` | the agent runs inside | the agent binary. The example's `$HOME/.local/bin/claude` is where Claude Code installs itself. It is bound in read-only, because the sandbox replaces your real `$HOME` |
+| `TOKEN_FILE` | the agent needs a login | a mode-600 file holding your token. **For Claude Code, create it first:** [one-time `claude setup-token`](docs/claude-code.md#1-create-a-subscription-token-once). Skip it for an agent that needs no credential |
+
+The project directory is the one other required input, and it comes from the command line:
+`--workdir DIR` (or `WORKDIR` in the config).
+
+**Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
+the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
+variables), `RO_BINDS`, `PASS_ENV` and `TOKEN_ENV` (other ways to pass a credential),
+`AGENT_CMD` (what runs when you give neither `--cmd` nor `--shell`), and `NAME`.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
-- **Precedence:** flags, then config, then environment, then defaults. Relative paths in the
-  config are relative to the config's directory; on the command line, to where you are.
-- **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the sandbox's `PATH`,
-  because the sandbox replaces your real `$HOME`, so `~/.local/bin/claude` is not there.
-- **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
-  environment and passed in by name) or `PASS_ENV` (names of variables already set). A value
-  is never on a command line. **For Claude Code, create a subscription token first:**
-  [Run Claude Code in the sandbox](docs/claude-code.md#1-create-a-subscription-token-once)
-  (a one-time `claude setup-token`). See also
-  [SANDBOX_PASS_ENV](docs/agent-settings.md#sandbox_pass_env-a-credential-by-environment).
-- **What runs:** with neither `--cmd` nor `--shell`, `run` starts the agent the config names
-  (`AGENT_BIN` / `AGENT_CMD`) on your terminal; `--shell` gives a bare shell,
-  `--shell --cmd STR` runs STR live, `--cmd STR` alone runs it scripted with output captured,
-  and `verify` runs the gate and nothing else.
+- **What runs:** with neither `--cmd` nor `--shell`, `run` starts the agent on your terminal;
+  `--shell` gives a bare shell, `--shell --cmd STR` runs STR live, `--cmd STR` alone runs it
+  scripted with output captured, and `verify` runs the gate and nothing else.
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
   that lies inside the workdir it is **masked** from the agent, or the second run could read
   the first run's transcript; `run.meta` says so.
@@ -104,6 +110,43 @@ is masked and its spool is not mounted. A submitted job runs on the host as you,
 mask, so with it on the agent can write anywhere you can and read what was hidden. The gate
 prints a warning and `run.meta` records `batch_blocked=0`. Whether a live `qsub` works from the
 CentOS 7 image is untested: its SGE clients fail to load their libraries there.
+
+### 4. Three ways to set a setting
+
+A setting can come from the **config file**, a **flag**, or an **environment variable**. They
+are meant to line up, and the table shows where each exists (`—` means not available there):
+
+| setting | config | flag | environment |
+|---|---|---|---|
+| image | `IMAGE` | `--image` | `SANDBOX_IMAGE` |
+| project directory | `WORKDIR` | `--workdir` | — |
+| run name | `NAME` | `--name` | — |
+| agent binary | `AGENT_BIN` | — | `SANDBOX_AGENT_DIR` (a whole directory) |
+| what to run | `AGENT_CMD` | `--cmd`, `--shell` | — |
+| credential | `TOKEN_FILE`, `TOKEN_ENV`, `PASS_ENV` | — | `SANDBOX_PASS_ENV` |
+| module command | `LMOD=1` | `--lmod` | — |
+| read-only drives | `RO_DIRS` | `--ro-dir` | `SANDBOX_RO_DIRS` |
+| hide paths | `MASKS` | `--mask` | — |
+| plain variables | `SETENV` | `--setenv` | — |
+| extra read-only binds | `RO_BINDS` | — | `SANDBOX_RO_BINDS` |
+| host `$TMPDIR` | `HOST_TMPDIR=1` | `--host-tmpdir` | `SANDBOX_HOST_TMPDIR` |
+| allow `qsub` | — | — | `SANDBOX_ALLOW_BATCH=1` |
+| process cap, verbosity, answer-key paths, instruction dirs | — | — | `SANDBOX_MAX_PROCS`, `SANDBOX_PROC_HEADROOM`, `SANDBOX_VERBOSE`, `SANDBOX_BLIND_EXTRA`, `SANDBOX_AUTOBIND_*` |
+
+The config's names are the environment variable's name without the `SANDBOX_` prefix, except
+that the config uses lists where an environment variable can only hold a string. How they
+combine:
+
+- **A single value** (image, project directory, name): a flag beats the config, which beats the
+  environment.
+- **A list** (`RO_DIRS`, `MASKS`, `SETENV`): the config and the flags **add up**. If either gives
+  any `RO_DIRS`, an environment `SANDBOX_RO_DIRS` is replaced, not extended.
+- **An on/off switch** (`LMOD`, `HOST_TMPDIR`): on if any layer that has it turns it on.
+- Relative paths in the config are relative to the config's directory; on the command line, to
+  where you are.
+
+For a normal project, use the config and a `--workdir`. Flags are for a one-off change, and
+the environment is for the few settings that have no config key.
 
 ## Without a config: flags only
 
