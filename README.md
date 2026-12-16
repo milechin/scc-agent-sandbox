@@ -58,7 +58,10 @@ runs the gate and nothing else.
   because the sandbox replaces your real `$HOME` (see below for why this matters).
 - **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
   environment and passed in by name) or `PASS_ENV` (names of variables already set). A
-  value is never on a command line. See [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
+  value is never on a command line. **For Claude Code, first create a subscription token:
+[Run Claude Code in the sandbox](#1-create-a-subscription-token-once)** (a one-time
+`claude setup-token`, stored in a mode-600 file). See also
+[SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
   that lies inside the workdir it is **masked** from the agent, or the second run could
   read the first run's transcript; `run.meta` says so.
