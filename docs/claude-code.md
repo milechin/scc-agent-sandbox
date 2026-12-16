@@ -38,6 +38,7 @@ does not protect.
 
 ```bash
 AGENT_BIN=$HOME/.local/bin/claude                    # the binary, bound in and put on PATH
+AGENT_CMD=claude                                     # what `run` starts
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
 ```
 

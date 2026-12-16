@@ -51,15 +51,16 @@ It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/loca
 home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
 Before every run the **gate** checks all of this, and `run` refuses to start if it fails.
 
-### 2. Edit the config: three lines are required
+### 2. Edit the config: four lines are required
 
-Copy `scc-sandbox.conf.example` and check **three lines**. Everything else in it is commented
+Copy `scc-sandbox.conf.example` and check **four lines**. Everything else in it is commented
 out, and optional.
 
 | setting | needed when | what to put |
 |---|---|---|
 | `IMAGE` | always | the Singularity image. The example's `scc-centos7-2023-06-01.simg` works on the SCC as is |
 | `AGENT_BIN` | the agent runs inside | the agent binary. The example's `$HOME/.local/bin/claude` is where Claude Code installs itself. It is bound in read-only, because the sandbox replaces your real `$HOME` |
+| `AGENT_CMD` | `run` starts the agent | the command to run, e.g. `claude`. There is no default, so without it `run` needs `--shell` or `--cmd` |
 | `TOKEN_FILE` | the agent needs a login | a mode-600 file holding your token. **For Claude Code, create it first:** [one-time `claude setup-token`](docs/claude-code.md#1-create-a-subscription-token-once). Skip it for an agent that needs no credential |
 
 The project directory is the one other required input, and it comes from the command line:
@@ -68,7 +69,7 @@ The project directory is the one other required input, and it comes from the com
 **Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
 the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
 variables), `RO_BINDS`, `PASS_ENV` and `TOKEN_ENV` (other ways to pass a credential),
-`AGENT_CMD` (what runs when you give neither `--cmd` nor `--shell`), and `NAME`.
+and `NAME`.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
@@ -169,7 +170,7 @@ Three steps, all in [docs/claude-code.md](docs/claude-code.md):
 
 1. Create a subscription token once: `claude setup-token`, stored in a mode-600 file
    (`~/.config/claude/claude-oauth-token`), never exported from `~/.bashrc`.
-2. In the config: `AGENT_BIN=$HOME/.local/bin/claude` and `TOKEN_FILE=…` (see
+2. In the config: `AGENT_BIN=$HOME/.local/bin/claude`, `AGENT_CMD=claude` and `TOKEN_FILE=…` (see
    `scc-sandbox.conf.example`).
 3. `scc-sandbox run --config my.conf --workdir ~/myproj/code`.
 
@@ -246,7 +247,7 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `WORKDIR` | `--workdir DIR` | the project: the writable workspace and where the agent starts (`--work DIR --cwd DIR`) |
 | `NAME` | `--name NAME` | label used in the default run-directory name |
 | `AGENT_BIN` | — | the agent binary: bound in read-only and put on the sandbox's `PATH` |
-| `AGENT_CMD` | `--cmd STR` | what runs when you give neither `--cmd` nor `--shell` |
+| `AGENT_CMD` | `--cmd STR` | what `run` starts when you give neither `--cmd` nor `--shell`; no default |
 | `TOKEN_FILE`, `TOKEN_ENV` | — | a mode-600 file read into the launcher's environment at launch and passed in by name, as `TOKEN_ENV` (default `CLAUDE_CODE_OAUTH_TOKEN`) |
 | `PASS_ENV` | `--pass-env NAME` | variables already in your environment to pass in, by name |
 | `LMOD=1` | `--lmod` | the `module` command: `/usr/local` and `/share`, read-only |

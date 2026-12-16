@@ -42,9 +42,9 @@
 #   --meta K=V *        extra line for run.meta
 #   --note TEXT *       extra line for the gate header and the shell banner
 #
-# With neither --shell nor --cmd, `run` starts the AGENT named in the config (AGENT_CMD, or
-# the basename of AGENT_BIN) interactively; with no config either, it refuses.
-# Combining: a single value (image, workdir, name) is flag > config > environment; a list
+# With neither --shell nor --cmd, `run` starts AGENT_CMD from the config interactively; with no
+# AGENT_CMD it refuses. (AGENT_BIN only puts the binary in the sandbox; it does not name a command.)
+# Combining: a single value (image, workdir, name) is flag > config; a list
 # (RO_DIRS, MASKS, SETENV) is config + flags added together (and replaces SANDBOX_RO_DIRS); a
 # switch (LMOD, HOST_TMPDIR) is on if any layer turns it on. Relative paths inside the config
 # are relative to the config's directory; on the command line, to where you are.
@@ -221,7 +221,7 @@ if [ -n "$AGENT_BIN" ]; then
   esac
   SANDBOX_SETENV+=( "PREPEND_PATH=$(dirname "$AGENT_BIN")" )
 fi
-DEFAULT_CMD=${C_AGENT_CMD:-$([ -n "$AGENT_BIN" ] && basename "$AGENT_BIN")}
+DEFAULT_CMD=$C_AGENT_CMD
 
 # Credentials: names and files, never values on a command line. TOKEN_FILE is read into
 # THIS process's environment and handed over by name (SANDBOX_PASS_ENV): it is never an
@@ -279,7 +279,7 @@ fi
 RUN_CMD=$A_CMD
 if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then
   # No mode given: start the agent the config names, live on the terminal.
-  [ -n "$DEFAULT_CMD" ] || die "give --shell (interactive), --cmd '<cmd>' (scripted), or name an agent in the config (AGENT_BIN / AGENT_CMD)"
+  [ -n "$DEFAULT_CMD" ] || die "give --shell (interactive), --cmd '<cmd>' (scripted), or set AGENT_CMD in the config"
   SHELL_MODE=1; CMD_GIVEN=1; RUN_CMD=$DEFAULT_CMD
 fi
 # --shell with --cmd is allowed: the command runs attached to your terminal (an
