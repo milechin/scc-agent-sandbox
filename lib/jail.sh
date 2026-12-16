@@ -1,13 +1,14 @@
 # shellcheck shell=bash
 #
-# jail.sh — build the `singularity exec` argv for an agent sandbox run.
+# lib/jail.sh — build the `singularity exec` argv for a sandbox run.
 #
-# Sourced by verify-sandbox.sh and run-agent.sh so both use the SAME jail. If they
+# Sourced by scc-sandbox, whose `verify` and `run` therefore use the SAME jail. If they
 # ever diverge, verification stops proving anything about the run.
 #
-# SELF-CONTAINED ON PURPOSE. This directory is meant to be liftable into its own
-# repository for evaluating agents other people wrote, so nothing here may reference
-# a particular agent, skill, or reference layout. The agent is a command string.
+# GENERIC ON PURPOSE. This is the core that workloads (workloads/*) sit on top of, so
+# nothing here may reference a particular agent, skill, package tree or module system.
+# What a workload wants hidden arrives as a plain list of paths to mask; what it wants in
+# the environment arrives as plain VAR=VAL pairs. The agent is a command string.
 #
 # ---------------------------------------------------------------------------------
 # WHY THE ORDER OF BINDS IS LOAD-BEARING
@@ -19,7 +20,7 @@
 #
 # That means the mask must come AFTER the parent. Reversed, the parent overlays the
 # mask and the child is fully readable again -- measured, with the target's notes.txt
-# readable and no error, warning or exit code to notice. verify-sandbox.sh tests the
+# readable and no error, warning or exit code to notice. The gate (lib/gate.sh) tests the
 # reversed order explicitly for exactly this reason.
 #
 # THREE MORE THINGS THAT SURPRISE PEOPLE, all measured on singularity-ce 4.5.0:
@@ -37,16 +38,35 @@
 # ---------------------------------------------------------------------------------
 
 # Where this harness lives, so it can mask itself -- see "Mask THIS HARNESS" below.
-SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)}"
+# This file lives in lib/, so the harness root is one level up.
+SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 
 # The site's bind list, from `scc-singularity --scc-preview`. Only ones that exist
 # are bound; the wrapper does the same test.
-SANDBOX_RO_DIRS=(
+#
+# SANDBOX_RO_DIRS in the ENVIRONMENT overrides it: a STRING, one path per line, like
+# SANDBOX_RO_BINDS (bash arrays cannot be exported, so an array set in the caller's
+# shell silently never arrives). That is why the default lives in a differently named
+# array -- the exported name has to stay a string. Overriding is for a different SCC
+# layout or a narrower jail; every entry still gets its :ro bind, nested mounts included.
+_SANDBOX_RO_DIRS_DEFAULT=(
   /share /usr1 /usr2 /usr3 /usr4 /var/spool/sge
   /project /projectnb /projectnb2 /restricted
   /rproject /rprojectnb /rprojectnb2
   /net /ad /usr/local
 )
+# sandbox_site_dirs — fill SANDBOX_SITE_DIRS (array) with the effective list.
+sandbox_site_dirs() {
+  SANDBOX_SITE_DIRS=()
+  local line
+  if [ -n "${SANDBOX_RO_DIRS:-}" ]; then
+    while IFS= read -r line; do
+      [ -n "$line" ] && SANDBOX_SITE_DIRS+=( "${line%/}" )
+    done <<< "$SANDBOX_RO_DIRS"
+  else
+    SANDBOX_SITE_DIRS=( "${_SANDBOX_RO_DIRS_DEFAULT[@]}" )
+  fi
+}
 
 # apply_sandbox_limits — cap how many processes the jail can create. Call it in the
 # launcher's own shell BEFORE running anything, like build_sandbox_args: RLIMIT_NPROC is
@@ -80,24 +100,30 @@ apply_sandbox_limits() {
   SANDBOX_NPROC_LIMIT=$(ulimit -u)
 }
 
-# build_sandbox_args <image> <pkg_root> <pkg> <ver> <work> <out> <emptydir> [blind...]
+# build_sandbox_args <image> <work> <out> <emptydir> [mask-path...]
 #
-# Sets: SANDBOX_ARGS (array)  SANDBOX_BLINDED (0|1)  SANDBOX_ENV (array of VAR=VAL)
+# Input (globals, optional): SANDBOX_SETENV (array of VAR=VAL, non-secret, put in the
+#       jail's environment -- they are visible on the `env` command line and in argv.txt)
+# Sets: SANDBOX_ARGS (array)  SANDBOX_ENV (array of VAR=VAL)
 #       SANDBOX_AUTOBOUND (array of instruction dirs discovered in the launch dir)
 #       SANDBOX_HOME_FILES_BOUND (array of files placed in the private home)
 #       SANDBOX_RO_NESTED (array of nested mounts bound :ro under the site dirs)
-#       SANDBOX_BLIND_MASKED / SANDBOX_BLIND_SKIPPED (extra masks applied / not found)
+#       SANDBOX_SITE_BOUND (array of site dirs actually bound :ro)
+#       SANDBOX_MASKED / SANDBOX_MASK_SKIPPED / SANDBOX_MASK_SAMEDST
+#             requested masks applied / absent on this host / refused (see section 7)
 #       SANDBOX_BATCH_BLOCKED (1 = SGE masked, 0 = SANDBOX_ALLOW_BATCH escape hatch)
 build_sandbox_args() {
-  local image=$1 pkg_root=$2 pkg=$3 ver=$4 work=$5 out=$6 emptydir=$7
-  shift 7
-  local extra_blind=("$@")
+  local image=$1 work=$2 out=$3 emptydir=$4
+  shift 4
+  local requested_masks=("$@")
 
-  SANDBOX_BLINDED=0
   # Nested mounts given their own :ro bind in section 2, so the gate can assert that
   # each one really is read-only inside rather than trusting the parent's flag.
   SANDBOX_RO_NESTED=()
-  SANDBOX_BLIND_SKIPPED=()
+  SANDBOX_SITE_BOUND=()
+  SANDBOX_MASK_SKIPPED=()
+  SANDBOX_MASK_SAMEDST=()
+  sandbox_site_dirs
 
   # ---- 1. isolate -------------------------------------------------------------
   # -e      clean environment (the wrapper does this too)
@@ -123,22 +149,28 @@ build_sandbox_args() {
   #
   # A process's /proc/<pid>/root is its own mount namespace, so the masks (which exist only
   # in the jail's) do not apply to it. The gate passed throughout: every other probe asks
-  # about PATHS in the jail's own view. verify-sandbox.sh now asserts it via /proc and runs
+  # about PATHS in the jail's own view. The gate (lib/gate.sh) now asserts it via /proc and runs
   # a negative control without these two flags. Both are enabled here by the site's
   # singularity.conf ("allow pid ns", "allow ipc ns" = yes).
   SANDBOX_ARGS=( singularity "${quiet[@]}" exec -e --contain --pid --ipc
                  --workdir "$out/workdir" )
 
-  # Re-inject only what a build genuinely needs, the way scc-singularity does.
-  # LMOD_IGNORE_CACHE matters here beyond performance: a cached Lmod scan still
-  # contains the masked version, so without it `module avail` lists a module that
-  # cannot be loaded -- which sends an agent off troubleshooting a phantom.
+  # Re-inject only what a job genuinely needs, the way scc-singularity does. Anything
+  # workload-specific arrives through SANDBOX_SETENV instead: the software-test workload
+  # sets LMOD_IGNORE_CACHE=yes that way, because a cached Lmod scan still contains a
+  # masked version and `module avail` would list a module that cannot be loaded.
   SANDBOX_ENV=(
-    "SINGULARITYENV_LMOD_IGNORE_CACHE=yes"
     "SINGULARITYENV_USER=${USER:-$(id -un)}"
   )
   [ -n "${NSLOTS:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_NSLOTS=$NSLOTS" )
   [ -n "${TMPDIR:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" )
+  # NON-SECRET values only: these sit on the `env` command line, so every user on the node
+  # can read them through `ps` and they are written to argv.txt. A credential goes through
+  # SANDBOX_PASS_ENV below, which exports it instead. Names are validated by the caller.
+  local kv
+  for kv in "${SANDBOX_SETENV[@]:-}"; do
+    [ -n "$kv" ] && SANDBOX_ENV+=( "SINGULARITYENV_$kv" )
+  done
 
   # SANDBOX_PASS_ENV: names of caller variables to let through the `-e` clean environment,
   # space-separated. Opt-in with no default, because the case it exists for is a credential
@@ -208,11 +240,12 @@ build_sandbox_args() {
   # working directory is under /restricted still works, the rest of /restricted does
   # not become writable to get it.
   local d sub
-  for d in "${SANDBOX_RO_DIRS[@]}"; do
+  for d in "${SANDBOX_SITE_DIRS[@]}"; do
     [ -d "$d" ] || continue
     # The batch spool is the one entry hiding it needs, and only when blocking batch.
     if [ -z "${SANDBOX_ALLOW_BATCH:-}" ] && [ "$d" = /var/spool/sge ]; then continue; fi
     SANDBOX_ARGS+=( --bind "$d:$d:ro" )
+    SANDBOX_SITE_BOUND+=( "$d" )
     while IFS= read -r sub; do
       [ -n "$sub" ] || continue
       SANDBOX_ARGS+=( --bind "$sub:$sub:ro" )
@@ -285,7 +318,7 @@ build_sandbox_args() {
   # Same idea, discovered instead of declared: if the directory the run was launched
   # from holds an agent's instruction directory, mount it into the private home so the
   # agent finds it from any cwd. Saves writing out the SANDBOX_RO_BINDS block by hand
-  # for the common case of `cd <agent repo>; run-agent.sh <case>`.
+  # for the common case of `cd <agent repo>; scc-sandbox run`.
   #
   # SUBDIRECTORIES, NOT THE PARENT. Binding <name> itself read-only would make the
   # whole config directory read-only inside, and an agent that writes its state there
@@ -367,26 +400,20 @@ build_sandbox_args() {
     SANDBOX_ARGS+=( --bind "$d:$1:ro" )
   }
 
-  # Mask the target's CONTENTS. The directory entry itself stays visible:
+  # The paths a caller asked to hide (the requested masks) are applied at the END of this
+  # section, below. A mask hides a directory's CONTENTS; the directory entry itself stays
+  # visible. Hiding the entry too is possible -- mask the parent and bind each sibling back
+  # individually -- and it was implemented and working for the software-test workload. It
+  # was reverted deliberately: it costs one extra bind per sibling (47 binds instead of 26
+  # for the worst package in the corpus) and adds a second code path, to prevent an agent
+  # from investigating an empty directory. An empty directory is self-explanatory enough
+  # that the trade was not worth the complexity.
   #
-  #     ls /share/pkg.7/fftw/   ->   2.1.5_intel-2018_openmpi-3.1.1   3.3.8
-  #
-  # Hiding the entry too is possible -- mask <pkg>/ and bind each sibling version back
-  # individually -- and it was implemented and working. It was reverted deliberately:
-  # it costs one extra bind per sibling (47 binds instead of 26 for the worst package
-  # in the corpus) and adds a second code path, to prevent an agent from investigating
-  # an empty directory. An empty directory is self-explanatory enough that the trade
-  # was not worth the complexity.
-  #
-  # pkg and ver are EMPTY when there is no case file -- an isolation-only run, masking
-  # nothing. Test them before the -d, because "$pkg_root//" is itself a directory and
-  # the mask would then swallow the whole package tree: every version of everything
-  # hidden, the gate reporting a successful blind, and nobody able to tell why the
-  # container looks empty.
-  if [ -n "$pkg" ] && [ -n "$ver" ] && [ -d "$pkg_root/$pkg/$ver" ]; then
-    _mask "$pkg_root/$pkg/$ver"
-    SANDBOX_BLINDED=1
-  fi
+  # DECIDING WHAT TO MASK IS THE CALLER'S JOB, and so is guarding against an empty
+  # component: a workload that builds "$root/$name/$version" from variables must not pass
+  # it when a variable is empty, because "$root//" is itself a directory and the mask would
+  # swallow the whole tree while the gate reported a successful blind. This function only
+  # refuses the two degenerate inputs it can recognise (empty, "/"), in the loop below.
 
   # Mask THIS HARNESS. The site bind list contains /projectnb, /usr1, /project and
   # friends, so if the harness lives under any of them -- it does, in the repo it was
@@ -475,10 +502,11 @@ build_sandbox_args() {
     SANDBOX_BATCH_BLOCKED=0
   fi
 
-  # Extra masks from two sources, both applied here in the mask section.
+  # Requested masks come from two sources, both applied here in the mask section.
   #
-  #   BLIND_PATHS (case file)  -- answer surfaces belonging to the TARGET: a notes
-  #                               archive for this package, a scratch copy of the recipe.
+  #   the arguments (--mask)   -- what the CALLER wants hidden: for the software-test
+  #                               workload the blinded version plus whatever its case
+  #                               file lists (a notes archive, a scratch copy of the recipe).
   #   SANDBOX_BLIND_EXTRA      -- answer surfaces belonging to the AGENT: its own
   #                               results/ tree of prior runs, its own test harness and
   #                               that harness's cases/. A STRING, one path per line.
@@ -487,50 +515,62 @@ build_sandbox_args() {
   # reusable against anyone's agent, so the path to one particular checkout does not
   # belong in it -- it belongs with whoever launches that agent, next to
   # SANDBOX_AUTOBIND_FROM and SANDBOX_HOME_COPIES. Both lists were briefly kept in the
-  # case file and it immediately hardcoded a local clone path into cases/fftw-3.3.8.env.
+  # case file and it immediately hardcoded a local clone path into it.
   #
   # A string, not an array, for the same reason as SANDBOX_RO_BINDS: bash arrays cannot
   # be exported, so an array set in the caller's shell silently never arrives.
   local extra_line
   while IFS= read -r extra_line; do
-    [ -n "$extra_line" ] && extra_blind+=( "$extra_line" )
+    [ -n "$extra_line" ] && requested_masks+=( "$extra_line" )
   done <<< "${SANDBOX_BLIND_EXTRA:-}"
 
-  SANDBOX_BLIND_MASKED=()
-  local b
-  for b in "${extra_blind[@]}"; do
-    # BLIND_PATHS=() reaches here as ONE EMPTY element, because both callers normalise
-    # it with "${BLIND_PATHS[@]:-}" so that `set -u` does not trip on an empty array.
-    # Dropping empties first is what keeps the default case from reporting a phantom
-    # skipped mask -- which it did, the moment skips started being reported at all.
+  SANDBOX_MASKED=()
+  local b b_real s
+  for b in "${requested_masks[@]:-}"; do
+    # An empty array reaches here as ONE EMPTY element, because callers expand it with
+    # "${arr[@]:-}" so that `set -u` does not trip on it. Dropping empties first is what
+    # keeps the default case from reporting a phantom skipped mask -- which it did, the
+    # moment skips started being reported at all.
     [ -n "$b" ] || continue
+    b=${b%/}; [ -n "$b" ] || continue          # "/" would hide the whole container
     # Masking a nonexistent path is a hard error, not a no-op.
-    if [ -e "$b" ]; then
-      _mask "$b"
-      SANDBOX_BLIND_MASKED+=( "$b" )
-    else
+    if [ ! -e "$b" ]; then
       # Recorded, not fatal: a case that lists a notes archive should stay usable on a
       # host where it is absent, and SANDBOX_BLIND_EXTRA naming an agent repo that is
       # not checked out here is normal. But a silent skip is how a typo becomes a leak
       # nothing reports, so the gate prints these and run.meta records them -- open
-      # item 3, for the same reason, applies to SANDBOX_RO_BINDS.
-      SANDBOX_BLIND_SKIPPED+=( "$b" )
+      # item 4, for the same reason, applies to SANDBOX_RO_BINDS.
+      SANDBOX_MASK_SKIPPED+=( "$b" )
+      continue
     fi
+    # MASKING CANNOT UNDO A BIND WITH THE SAME DESTINATION (section 2): the first bind
+    # wins and the mask is dropped silently. A mask that IS a site dir would read as
+    # configured while hiding nothing, so refuse it by name -- the gate fails on this --
+    # rather than append an argv entry that does nothing. Omit the dir from
+    # SANDBOX_RO_DIRS instead.
+    b_real=$(readlink -f "$b" 2>/dev/null || echo "$b")
+    for s in "${SANDBOX_SITE_BOUND[@]:-}"; do
+      [ -n "$s" ] && [ "$b_real" = "$s" ] && { SANDBOX_MASK_SAMEDST+=( "$b" ); continue 2; }
+    done
+    _mask "$b"
+    SANDBOX_MASKED+=( "$b" )
   done
 
   SANDBOX_ARGS+=( "$image" )
 }
 
-# build_sandbox_args_MISORDERED — the same mounts with the mask moved BEFORE the
-# read-only parent. Used only by verify-sandbox.sh, which asserts that this variant
-# FAILS to blind. A blinding check that only ever sees the correct order cannot
-# distinguish a working mask from an unnecessary one.
+# build_sandbox_args_MISORDERED <image> <out> <emptydir> <mask-path> — the same mounts with
+# ONE mask moved BEFORE the read-only parent. Used only by the gate (lib/gate.sh), which
+# asserts that this variant FAILS to blind. A blinding check that only ever sees the
+# correct order cannot distinguish a working mask from an unnecessary one. The mask must
+# be under a bound site dir for there to be a parent to misorder against; the gate checks.
 build_sandbox_args_misordered() {
-  local image=$1 pkg_root=$2 pkg=$3 ver=$4 work=$5 out=$6 emptydir=$7
+  local image=$1 out=$2 emptydir=$3 mask=$4
   MISORDERED_ARGS=( singularity -s exec -e --contain --workdir "$out/workdir"
-                    --bind "$emptydir:$pkg_root/$pkg/$ver:ro" )
+                    --bind "$emptydir:$mask:ro" )
   local d
-  for d in "${SANDBOX_RO_DIRS[@]}"; do
+  sandbox_site_dirs
+  for d in "${SANDBOX_SITE_DIRS[@]}"; do
     [ -d "$d" ] && MISORDERED_ARGS+=( --bind "$d:$d:ro" )
   done
   # Same private home as the real argv, so this variant differs ONLY in mask order.

@@ -1,0 +1,242 @@
+#!/bin/bash
+# scc-sandbox — a Singularity jail for running untrusted or experimental work on the SCC.
+#
+#   scc-sandbox verify --image IMG [flags]               # prove the jail; exits non-zero if broken
+#   scc-sandbox run    --image IMG [flags] --shell       # interactive, inside the verified jail
+#   scc-sandbox run    --image IMG [flags] --cmd 'STR'   # scripted; output captured to $OUT
+#
+# flags (all repeatable ones are marked *):
+#   --image FILE        the Singularity image (or SANDBOX_IMAGE)
+#   --out DIR           run directory; default $PWD/results/<name>-<stamp>   (run only)
+#   --work DIR          the one writable path; default $OUT/work              (run only)
+#   --name NAME         label for the default run directory                   (run only)
+#   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
+#   --setenv K=V *      non-secret variable for the jail. NOT for credentials: it appears in
+#                       `ps` and argv.txt. Credentials go through SANDBOX_PASS_ENV (names).
+#   --probe FILE *      extra gate checks, run inside the same container instance (lib/gate.sh)
+#   --probe-env K=V *   variable for the probes only; the real run does not see it
+#   --meta K=V *        extra line for run.meta
+#   --note TEXT *       extra line for the gate header and the shell banner
+#
+# `run` runs the gate first and REFUSES TO START if it fails. It does so by calling
+# `scc-sandbox verify` with the very same flags, and both go through lib/jail.sh, so what is
+# verified is literally what is run. A workload (workloads/*) passes flags; it never
+# composes an argv of its own.
+#
+# Everything else is environment: SANDBOX_AGENT_DIR, SANDBOX_RO_BINDS, SANDBOX_RO_DIRS,
+# SANDBOX_AUTOBIND_*, SANDBOX_HOME_FILES, SANDBOX_HOME_COPIES, SANDBOX_PASS_ENV,
+# SANDBOX_BLIND_EXTRA, SANDBOX_MAX_PROCS, SANDBOX_ALLOW_BATCH, SANDBOX_VERBOSE. See README.
+#
+# Needs a compute node ($NSLOTS set).
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/jail.sh
+. "$HERE/lib/jail.sh"
+# shellcheck source=lib/gate.sh
+. "$HERE/lib/gate.sh"
+
+usage() { sed -n '2,31p' "$0"; }
+die() { echo "scc-sandbox: $*" >&2; exit 2; }
+
+CMD=${1:-}
+case "$CMD" in
+  verify|run) shift ;;
+  -h|--help|"") usage; [ -n "$CMD" ] && exit 0; exit 2 ;;
+  *) die "unknown command '$CMD' (verify | run)" ;;
+esac
+
+# Kept whole so `run` can hand the gate exactly what it was given.
+ORIG_ARGS=( "$@" )
+
+IMAGE_ARG=""; OUT=""; WORK=""; NAME=""; SHELL_MODE=0; AGENT_CMD=""; CMD_GIVEN=0
+GATE_MASKS=(); SANDBOX_SETENV=(); GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
+
+need() { [ "$2" -ge 2 ] || die "$1 needs a value"; }
+valid_assign() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]]; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --image)     need "$1" $#; IMAGE_ARG=$2; shift 2 ;;
+    --out)       need "$1" $#; OUT=$2; shift 2 ;;
+    --work)      need "$1" $#; WORK=$2; shift 2 ;;
+    --name)      need "$1" $#; NAME=$2; shift 2 ;;
+    --shell)     SHELL_MODE=1; shift ;;
+    --cmd)       need "$1" $#; AGENT_CMD=$2; CMD_GIVEN=1; shift 2 ;;
+    --mask)      need "$1" $#
+                 # Empty or "/" would hide nothing useful or the whole container.
+                 [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
+                 GATE_MASKS+=( "$2" ); shift 2 ;;
+    --setenv)    need "$1" $#; valid_assign "$2" || die "--setenv wants NAME=VALUE, got '$2'"
+                 SANDBOX_SETENV+=( "$2" ); shift 2 ;;
+    --probe)     need "$1" $#; GATE_PROBES+=( "$2" ); shift 2 ;;
+    --probe-env) need "$1" $#; valid_assign "$2" || die "--probe-env wants NAME=VALUE, got '$2'"
+                 GATE_PROBE_ENV+=( "$2" ); shift 2 ;;
+    --meta)      need "$1" $#; valid_assign "$2" || die "--meta wants KEY=VALUE, got '$2'"
+                 METAS+=( "$2" ); shift 2 ;;
+    --note)      need "$1" $#; GATE_NOTES+=( "$2" ); shift 2 ;;
+    -h|--help)   usage; exit 0 ;;
+    *)           die "unknown argument '$1'" ;;
+  esac
+done
+
+IMAGE=${IMAGE_ARG:-${SANDBOX_IMAGE:-}}
+[ -n "$IMAGE" ] || die "no image: give --image <file> or set SANDBOX_IMAGE"
+
+# ---- verify -------------------------------------------------------------------------
+if [ "$CMD" = verify ]; then
+  # --out, --work, --shell and --cmd are accepted and ignored: `run` forwards its whole
+  # flag list here, and the gate makes its own run directory (lib/gate.sh says why).
+  apply_sandbox_limits
+  GATE_IMAGE=$IMAGE
+  sandbox_verify
+  exit $?
+fi
+
+# ---- run ----------------------------------------------------------------------------
+if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then
+  die "give either --shell (interactive) or --cmd '<cmd>' (scripted)"
+fi
+[ "$SHELL_MODE" = 1 ] && [ "$CMD_GIVEN" = 1 ] && die "--shell and --cmd are mutually exclusive"
+[ -f "$IMAGE" ] || die "image not found: $IMAGE"
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+# Results land in the CURRENT directory, not in the clone. The harness is a mechanism, not
+# a data store: cloning it somewhere shared and collecting runs next to whatever you are
+# actually working on keeps the two separate, and keeps `git status` clean. Run from inside
+# the clone and you get the old behaviour, results/ being .gitignored.
+#
+# Either location is safe. lib/jail.sh masks the harness directory, and binds $OUT back
+# only when $OUT is underneath it -- so a run directory in the clone is restored, and one
+# outside is never masked in the first place. The workspace is bound explicitly in both
+# cases, so a cwd outside the site bind list still works.
+OUT=${OUT:-$PWD/results/${NAME:-run}-$STAMP}
+WORK=${WORK:-$OUT/work}
+mkdir -p "$WORK" "$OUT/workdir" "$OUT/home" "$OUT/homedir" || exit 1
+# Mask source: mode 755 and OUTSIDE the harness tree -- see lib/jail.sh for why.
+EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || exit 1
+
+# SANDBOX_HOME_COPIES: files COPIED into the private home before launch, "src:dst" per
+# line, dst relative to the private home. The counterpart to SANDBOX_HOME_FILES, which
+# binds -- and the difference matters:
+#
+#   bind  a credential. It stays in the real home, nothing is left in the run
+#         directory, and a refreshed token writes back through.
+#   copy  a config file the agent REWRITES. Claude Code rewrites ~/.claude.json on
+#         almost every action, so a read-write bind would push sandbox state into the
+#         real config (78 KB of project history, in the measured case), and its atomic
+#         save would fail against a mount point anyway.
+#
+# Why an agent needs this at all: the private home is empty, so an interactive agent
+# re-runs first-time setup on every run. For Claude Code that is the theme picker, the
+# login prompt, and then the folder-trust dialog -- all of it state in ~/.claude.json,
+# NOT in the credential file. `claude -p` skips all three, which is why a scripted run
+# can work while an interactive one still asks to authenticate. tools/claude-home.sh
+# builds a minimal seed; see the README.
+HOME_COPIED=()
+while IFS= read -r _cf; do
+  [ -n "$_cf" ] || continue
+  _src=${_cf%%:*}; _dst=${_cf#*:}; _dst=${_dst#/}
+  [ -f "$_src" ] || { echo "SANDBOX_HOME_COPIES: no such file: $_src" >&2; continue; }
+  mkdir -p "$(dirname "$OUT/homedir/$_dst")" || exit 1
+  cp -p "$_src" "$OUT/homedir/$_dst" || exit 1   # -p keeps the mode; these are secrets
+  HOME_COPIED+=( "$_dst" )
+done <<< "${SANDBOX_HOME_COPIES:-}"
+
+# GATE FIRST. A run against a broken jail is worse than no run: it can write to
+# production, or read the answer while the report calls it blinded. Process cap applied
+# before it, so the gate (a child) and the jail are both bound by it.
+apply_sandbox_limits
+if ! "$HERE/scc-sandbox" verify "${ORIG_ARGS[@]}" >"$OUT/verify.log" 2>&1; then
+  echo "REFUSING TO RUN — sandbox verification failed. See $OUT/verify.log" >&2
+  tail -n 20 "$OUT/verify.log" >&2
+  exit 1
+fi
+echo "sandbox verified (see $OUT/verify.log)"
+
+build_sandbox_args "$IMAGE" "$WORK" "$OUT" "$EMPTY" "${GATE_MASKS[@]:-}"
+
+# A requested mask whose source does not exist is skipped, so a typo would otherwise leave
+# an answer surface readable with nothing said. Not fatal -- an absent path is legitimate on
+# a host that lacks it -- but never silent.
+if [ "${#SANDBOX_MASK_SKIPPED[@]}" -gt 0 ]; then
+  printf 'WARNING: requested mask not applied (path does not exist): %s\n' \
+         "${SANDBOX_MASK_SKIPPED[@]}" >&2
+fi
+
+# The batch escape hatch is loud on purpose: it is the only setting here that lets the
+# agent reach outside the jail, and a run made with it set is not a blinded run.
+if [ "$SANDBOX_BATCH_BLOCKED" = 0 ]; then
+  echo "WARNING: SANDBOX_ALLOW_BATCH is set — batch submission is REACHABLE." >&2
+  echo "         A submitted job runs on the host as ${USER:-$(id -un)}, outside every" >&2
+  echo "         mask: it can write /share and read anything that was masked." >&2
+fi
+
+{
+  echo "image=$IMAGE"
+  # Workload fields first: what the run was ABOUT, in the workload's own words.
+  for _m in "${METAS[@]:-}"; do [ -n "$_m" ] && echo "$_m"; done
+  echo "host=$(hostname)"; echo "nslots=${NSLOTS:-unset}"
+  echo "cwd=$PWD"; echo "autobound=${SANDBOX_AUTOBOUND[*]:-none}"
+  # Paths and names only. Never the contents -- one of these is usually a credential.
+  echo "home_files=${SANDBOX_HOME_FILES_BOUND[*]:-none}"
+  echo "home_copies=${HOME_COPIED[*]:-none}"
+  echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
+  echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"
+  echo "nproc_limit=${SANDBOX_NPROC_LIMIT:-off}"
+  # Masks applied, and requested-but-absent. The second line is the one that matters when
+  # a report is doubted: it says which answer surface was NOT hidden.
+  echo "masked=${SANDBOX_MASKED[*]:-none}"
+  echo "mask_skipped=${SANDBOX_MASK_SKIPPED[*]:-none}"
+  # 0 means a submitted job could run on the host, outside every mask. A report from
+  # such a run cannot claim the agent was confined or blinded.
+  echo "batch_blocked=$SANDBOX_BATCH_BLOCKED"
+  echo "started=$(date -Is)"
+  echo "mode=$([ "$SHELL_MODE" = 1 ] && echo interactive || echo scripted)"
+  echo "agent_cmd=${AGENT_CMD:-<interactive shell>}"
+} > "$OUT/run.meta"
+
+# The exact argv, recorded. Bind ORDER is the blinding guarantee, so a run whose report is
+# ever doubted can be checked against what actually ran.
+printf '%q ' "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" > "$OUT/argv.txt"; echo >> "$OUT/argv.txt"
+
+if [ "$SHELL_MODE" = 1 ]; then
+  # Interactive. Deliberately NOT redirected -- the whole point is a live terminal, so the
+  # agent can be driven by hand and the exercise steered as it goes.
+  {
+    echo
+    echo "  ── sandbox shell ──────────────────────────────────────────────────────────────"
+    echo "   image      $(basename "$IMAGE")"
+    for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
+    echo "   masked     ${#SANDBOX_MASKED[@]} path(s)"
+    echo "   workspace  $WORK            <- the only writable path"
+    echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
+    [ -n "${SANDBOX_CAPTURE_AT:-}" ] && echo "   capture    $OUT/home <- bound at $SANDBOX_CAPTURE_AT"
+    echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the jail")"
+    echo "   read-only  /share, /usr/local, and the rest of the site bind list"
+    [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && echo "   agent dirs ${SANDBOX_AUTOBOUND[*]} <- found in $PWD, mounted under \$HOME"
+    echo
+    echo "   Everything outside the workspace is read-only. Type 'exit' to leave; the workspace"
+    echo "   and state directories above survive."
+    echo "  ───────────────────────────────────────────────────────────────────────────────"
+    echo
+  }
+  env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -l
+  rc=$?
+else
+  echo "running in $(basename "$IMAGE") ..."
+  env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" \
+      /bin/bash -lc "$AGENT_CMD" > "$OUT/agent.stdout" 2> "$OUT/agent.stderr"
+  rc=$?
+fi
+
+echo "finished=$(date -Is)" >> "$OUT/run.meta"
+echo "exit_rc=$rc"          >> "$OUT/run.meta"
+
+rm -rf "$EMPTY" 2>/dev/null
+echo
+echo "== run complete (rc=$rc)"
+echo "   results: $OUT"
+[ "$SHELL_MODE" = 1 ] || echo "   stdout:  $OUT/agent.stdout"
+echo "   state:   $OUT/homedir  (\$HOME inside the container)"
+[ -n "${SANDBOX_CAPTURE_AT:-}" ] && echo "   capture: $OUT/home  (bound at $SANDBOX_CAPTURE_AT)"
+exit $rc
