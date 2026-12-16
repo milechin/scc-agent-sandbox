@@ -121,7 +121,7 @@ dangles the symlink and Lmod skips it on a live scan: the version reports as
 
 **Your repo is swept in whether you bind it or not.** The site list includes
 `/projectnb`, so a repo living there arrives read-only — which is how an agent finds
-its skill files, and also how an answer key leaks. The core (`lib/jail.sh`) masks its own directory
+its skill files, and also how an answer key leaks. The core (`lib/sandbox.sh`) masks its own directory
 automatically (with this run's output bound back, so the agent sees its own run and
 nothing else); anything else — a second harness, a notes archive, `.git` — is the
 case author's job via `BLIND_PATHS`.

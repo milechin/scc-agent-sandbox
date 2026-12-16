@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 #
-# lib/jail.sh — build the `singularity exec` argv for a sandbox run.
+# lib/sandbox.sh — build the `singularity exec` argv for a sandbox run.
 #
 # Sourced by scc-sandbox, whose `verify` and `run` therefore use the SAME sandbox. If they
 # ever diverge, verification stops proving anything about the run.

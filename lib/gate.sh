@@ -2,7 +2,7 @@
 #
 # lib/gate.sh — prove the sandbox before trusting any run.
 #
-# Sourced by scc-sandbox after lib/jail.sh. `scc-sandbox verify` is this, and
+# Sourced by scc-sandbox after lib/sandbox.sh. `scc-sandbox verify` is this, and
 # `scc-sandbox run` runs it first and REFUSES TO START if it fails.
 #
 # This gates everything. A sandbox whose mounts are wrong does not merely produce bad
@@ -96,7 +96,7 @@ while IFS= read -r _xp; do
 done < "$SBX_OUTDIR/probes/_masked.list"
 t masks "$_xn"
 t_viaproc
-# Nested mounts get their own :ro bind (lib/jail.sh section 2), because ro on a parent does
+# Nested mounts get their own :ro bind (lib/sandbox.sh section 2), because ro on a parent does
 # not propagate into a filesystem mounted inside it. Asserted by a WRITE, and specifically
 # by the error: "Permission denied" is what the hole looked like before the fix, when
 # /restricted/project was mounted rw inside and only POSIX permissions turned the probe
@@ -236,7 +236,7 @@ sandbox_verify() {
     printf '  note  %-46s %s path(s)\n' "requested mask absent, NOT applied" "${#SANDBOX_MASK_SKIPPED[@]}"
     for n in "${SANDBOX_MASK_SKIPPED[@]}"; do printf '          %s\n' "$n"; done
   fi
-  # A failure, unlike an absent path: the mask would silently do nothing (lib/jail.sh).
+  # A failure, unlike an absent path: the mask would silently do nothing (lib/sandbox.sh).
   for n in "${SANDBOX_MASK_SAMEDST[@]:-}"; do
     [ -n "$n" ] || continue
     printf '  FAIL  %-46s %s\n' "mask is a site dir, cannot hide it" "$n (omit it from SANDBOX_RO_DIRS)"

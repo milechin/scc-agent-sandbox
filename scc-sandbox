@@ -37,7 +37,7 @@
 #
 # `run` runs the gate first and REFUSES TO START if it fails. It does so by calling
 # `scc-sandbox verify` with the very same resolved settings, and both go through
-# lib/jail.sh, so what is verified is literally what is run. A workload (workloads/*)
+# lib/sandbox.sh, so what is verified is literally what is run. A workload (workloads/*)
 # passes flags; it never composes an argv of its own.
 #
 # Everything else is environment: SANDBOX_AGENT_DIR, SANDBOX_RO_BINDS, SANDBOX_RO_DIRS,
@@ -48,8 +48,8 @@
 set -uo pipefail
 
 HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
-# shellcheck source=lib/jail.sh
-. "$HERE/lib/jail.sh"
+# shellcheck source=lib/sandbox.sh
+. "$HERE/lib/sandbox.sh"
 # shellcheck source=lib/gate.sh
 . "$HERE/lib/gate.sh"
 
@@ -147,7 +147,7 @@ for _e in "${SETENV[@]:-}" "${A_SETENV[@]:-}"; do
   SANDBOX_SETENV+=( "$_e" )
 done
 # What is mounted besides the image, the workspace and the private home: NOTHING unless
-# listed. `@scc` stands for the site's standard list (lib/jail.sh).
+# listed. `@scc` stands for the site's standard list (lib/sandbox.sh).
 for _d in "${RO_DIRS[@]:-}";   do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$CONFIG_DIR")" ); done
 for _d in "${A_RODIRS[@]:-}";  do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$PWD")" ); done
 [ "${#_ro[@]}" -gt 0 ] && export SANDBOX_RO_DIRS="$(join_nl "${_ro[@]}")"
@@ -240,7 +240,7 @@ STAMP=$(date +%Y%m%d-%H%M%S)
 # on keeps the two separate, and keeps `git status` of the clone clean. Run from inside
 # the clone and you get the old behaviour, sandbox_files/ being .gitignored.
 #
-# Either location is safe. lib/jail.sh masks the harness directory, and binds $OUT back
+# Either location is safe. lib/sandbox.sh masks the harness directory, and binds $OUT back
 # only when $OUT is underneath it -- so a run directory in the clone is restored, and one
 # outside is never masked in the first place. The workspace is bound explicitly in both
 # cases, so a cwd outside the mounted site directories still works.
@@ -248,7 +248,7 @@ OUT=${A_OUT:+$(abs "$A_OUT" "$PWD")}
 OUT=${OUT:-$PWD/sandbox_files/${NAME:-run}-$STAMP}
 WORK=${WORK:-$OUT/work}
 mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" || exit 1
-# Mask source: mode 755 and OUTSIDE the harness tree -- see lib/jail.sh for why.
+# Mask source: mode 755 and OUTSIDE the harness tree -- see lib/sandbox.sh for why.
 EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || exit 1
 
 # Run directories hold earlier transcripts and argv.txt. If they sit inside the project the

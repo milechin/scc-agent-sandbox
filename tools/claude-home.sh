@@ -3,7 +3,7 @@
 #
 #   tools/claude-home.sh <out.json> [trusted-dir ...]
 #
-# CLAUDE-SPECIFIC, AND DELIBERATELY OUTSIDE THE CORE. jail.sh, run-agent.sh and
+# CLAUDE-SPECIFIC, AND DELIBERATELY OUTSIDE THE CORE. sandbox.sh, run-agent.sh and
 # verify-sandbox.sh know nothing about any agent; this is a convenience for the agent
 # this harness is mostly pointed at. Nothing here is required to run the sandbox.
 #

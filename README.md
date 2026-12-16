@@ -9,7 +9,7 @@ decides what to run and what to hide.
 ```
 scc-sandbox                  the command: `verify` and `run`, from flags or a --config FILE
 scc-sandbox.conf.example     a commented project config to copy; install.sh puts the command on PATH
-lib/jail.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
+lib/sandbox.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
 run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
@@ -267,7 +267,7 @@ their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
 A workload is a script that turns its own settings into `scc-sandbox` flags. The rule that
 keeps the guarantee intact: **it passes flags and never composes an argv.** `run` calls
 `scc-sandbox verify` with the very same flags before launching, and both go through
-`lib/jail.sh`, so what was verified is what runs.
+`lib/sandbox.sh`, so what was verified is what runs.
 
 - **What to hide** goes in `--mask`. Building the path is the workload's job, including not
   building one from an empty component: `"$root/$name/$version"` with `$name` empty is
@@ -344,7 +344,7 @@ it can read the last one's `run.meta` and `argv.txt` (for the software-test work
 and `homedir/.claude/**/*.jsonl`, the previous attempt's full transcript. The same goes
 for a second test harness in that repo and its `cases/`.
 
-`lib/jail.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
+`lib/sandbox.sh` masks only *itself*, so nothing in this harness knows those paths. Mask them
 from the launch side, next to the other per-agent settings:
 
 ```bash
@@ -515,7 +515,7 @@ nested mount comes along — but it keeps its own flags. `--bind /restricted:ro`
 are separate NFS mounts, `rw`. It looked contained because a write to the top of those
 mounts is refused — by POSIX permissions, *Permission denied*, not by the mount — while
 anywhere inside them the user could write, their own restricted projects, was writable
-from the sandbox. `lib/jail.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
+from the sandbox. `lib/sandbox.sh` enumerates nested mounts from `/proc/self/mountinfo` and binds
 each `:ro` after its parent, and the gate asserts the write fails with *Read-only file
 system* specifically: a check that only required the write to fail would have passed
 the whole time.
@@ -536,7 +536,7 @@ why the gate probes with `touch`.
 
 Everything below was measured on `singularity-ce 4.5.0-1.el8`; the gate was re-run on 4.5.1 and
 passes unchanged (14 checks bare, 17 with `--ro-dir @scc`), and each point is why
-some part of `lib/jail.sh` looks the way it does.
+some part of `lib/sandbox.sh` looks the way it does.
 
 **Bind order is the whole mechanism, and getting it wrong fails silently.** There is
 no `--exclude`/`--unbind` flag, so hiding a child of a bound parent means *masking* —
@@ -558,7 +558,7 @@ said the mask was configured.
 **Batch submission is a host escape, and the pilot hides it.** `qsub` hands work to the
 scheduler, which runs it **on the host as the real user**, outside every bind and every
 mask — it can write `/share` and read the unmasked target, defeating containment and
-blinding at once. `lib/jail.sh` masks `SGE_ROOT` (resolving the `/usr/local/sge` symlink
+blinding at once. `lib/sandbox.sh` masks `SGE_ROOT` (resolving the `/usr/local/sge` symlink
 first — binding a directory over a symlink aborts the run with `not a directory`) and
 omits the spool from the site list. On the SCC that also dangles `/usr/local/bin/qsub`,
 which is a symlink into the SGE root, so the clients leave `PATH` entirely.
@@ -604,11 +604,11 @@ which is the only way to learn that a control can fail.
 outside every site dir is invisible with or without a mask, so the ordering control has no
 parent to misorder against and says *not applicable* rather than passing. A path that *is*
 a site dir hits the same-destination rule above — the mask is dropped silently — so
-`lib/jail.sh` refuses it by name and the gate fails.
+`lib/sandbox.sh` refuses it by name and the gate fails.
 
 **Your repo is swept in if its filesystem is mounted.** With `--ro-dir @scc` the list includes
 `/projectnb`, so a repo living there arrives read-only — which is how an agent finds
-its skill files, and also how an answer key leaks. `lib/jail.sh` masks its own directory
+its skill files, and also how an answer key leaks. `lib/sandbox.sh` masks its own directory
 automatically (with this run's output bound back, so the agent sees its own run and
 nothing else); anything else — a second harness, a notes archive, `.git` — is the
 workload's job, through `--mask`.

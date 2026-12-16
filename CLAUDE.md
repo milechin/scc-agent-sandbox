@@ -57,7 +57,7 @@ through the `scc-sandbox` CLI:
   --out --work --cwd --name --shell --cmd --mask --setenv --probe --probe-env --meta --note`.
   `verify` accepts and ignores `--out/--work/--cwd/--shell/--cmd`. `run` forwards the
   *resolved* image, masks, env, probes and notes to the gate.
-- **`lib/jail.sh`** — the only place that composes an argv. Sourced (not executed) by
+- **`lib/sandbox.sh`** — the only place that composes an argv. Sourced (not executed) by
   `scc-sandbox`, so verification and running use literally the same mounts; if they
   diverge, the gate stops proving anything about the run. `build_sandbox_args <image>
   <work> <out> <emptydir> [mask…]` fills `SANDBOX_ARGS` (the `singularity exec …` argv,
@@ -114,7 +114,7 @@ the sandbox saw ~284 host processes, and `/proc/<pid>/root/share/pkg.7/<pkg>/<ve
 same-user process outside listed the **unmasked** target (a process's root is its own
 mount namespace, where no mask exists); `/proc/<pid>/environ` of those processes was
 readable too. Every other probe asked about a path in the sandbox's own view, so the gate
-passed throughout. `lib/jail.sh` passes `--pid --ipc`, and the gate asserts the leak through
+passed throughout. `lib/sandbox.sh` passes `--pid --ipc`, and the gate asserts the leak through
 `/proc` plus a negative control that rebuilds the argv without them and requires the leak
 to reappear. When adding an isolation control, ask what *other* route reaches the thing
 it guards.
@@ -244,7 +244,7 @@ These came out of building it, usually the hard way.
    `/share/pkg.8`. When that image exists, a case only needs `IMAGE=` and
    `PKG_ROOT=/share/pkg.8` changed.
 2. **The batch block needs alma8 to be proven.** `qsub` is a host escape — a job runs
-   outside every mask, so it breaks containment and blinding together — and `lib/jail.sh`
+   outside every mask, so it breaks containment and blinding together — and `lib/sandbox.sh`
    now masks `SGE_ROOT` and omits the spool. But on the CentOS 7 pilot the SGE clients
    already fail with `libssl.so.1.1: cannot open shared object file`, so the gate
    asserts the mask is in place and cannot assert that a live `qsub` is refused. Same
@@ -283,7 +283,7 @@ These came out of building it, usually the hard way.
   and was reverted deliberately. It costs one bind per sibling version — 47 versus 26
   for the worst package in the corpus — and adds a second code path, to stop an agent
   glancing at an empty directory. The module system already reports the version as
-  non-existent, so the normal question gets a clean answer. `lib/jail.sh` keeps a comment
+  non-existent, so the normal question gets a clean answer. `lib/sandbox.sh` keeps a comment
   where the code would go.
 - **Network isolation and a credential proxy** were measured and declined by the
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
