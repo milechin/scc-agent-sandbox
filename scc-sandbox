@@ -23,14 +23,14 @@
 #                       profile) and /share (the module files and package trees) read-only.
 #                       Or LMOD=1 in the config. Needs nothing else; `--ro-dir @scc` includes it.
 #   --ro-bind SRC:DST * an extra read-only bind (or RO_BINDS in the config)
-#   --pass-env NAME *   let an environment variable through by name (or PASS_ENV)
+#   --pass-env NAME *   let an environment variable through by name 
 #   --allow-qsub        ALLOW batch submission (or ALLOW_QSUB=1): a job runs on the host OUTSIDE
 #                       every mask. Mounts /usr/local and /var/spool/sge. Off by default.
 #   --max-procs N       cap on tasks you may run on the node, 0 = off (or MAX_PROCS in the config)
 #   --verbose           show Singularity's INFO/WARNING output while diagnosing (or VERBOSE=1)
 #   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
 #   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
-#                       `ps` and argv.txt. Credentials go through --pass-env / PASS_ENV.
+#                       `ps` and argv.txt. Credentials go through --pass-env.
 #   --shell             a shell (with --cmd: STR, live on your terminal)
 #   --cmd STR           run STR; captured to the run directory
 #   --work DIR          the writable workspace (alone: no cd)    default $OUT/work   (run only)
@@ -152,7 +152,7 @@ done
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
 IMAGE=""; WORKDIR=""; NAME=""
 AGENT_EXECUTABLE=""; AGENT_ARGS=(); AGENT_BIN=""; AGENT_CMD=""; TOKEN_FILE=""; TOKEN_ENV=""   # moved to agents/
-PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); LMOD=0
+MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); PASS_ENV=(); LMOD=0
 ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0; AUTOBIND_DIRS=()
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
@@ -162,6 +162,7 @@ if [ -n "$A_CONFIG" ]; then
   set +u; . "$A_CONFIG"; set -u
 fi
 [ "${#HOME_FILES[@]}" -eq 0 ] || die "HOME_FILES was removed (it bound a credential file read-write into the sandbox). Use an agent launcher (agents/) for the credential"
+[ "${#PASS_ENV[@]}" -eq 0 ] || die "PASS_ENV was removed from the config: pass a variable by name with --pass-env NAME (an agent launcher does this for its token)"
 [ "${#HOME_COPIES[@]}" -eq 0 ] || die "HOME_COPIES was removed: the sandbox's home is deliberately clean of local settings"
 [ -z "$AGENT_BIN$AGENT_CMD$AGENT_EXECUTABLE$TOKEN_FILE$TOKEN_ENV" ] && [ "${#AGENT_ARGS[@]}" -eq 0 ] ||
   die "AGENT_EXECUTABLE, AGENT_ARGS, TOKEN_FILE and TOKEN_ENV are not sandbox settings any more: they live in the agent's launcher (agents/scc-claude). The config is only about the sandbox"
@@ -220,9 +221,9 @@ fi
 # launcher put it there) and is handed over by name (SANDBOX_PASS_ENV): it is never an
 # argument of any command, so it is not in `ps`, argv.txt or run.meta, and not printed.
 PASS=()
-for _p in "${PASS_ENV[@]:-}" "${A_PASS[@]:-}"; do
+for _p in "${A_PASS[@]:-}"; do
   [ -n "$_p" ] || continue
-  valid_name "$_p" || die "PASS_ENV '$_p' is not a variable name"
+  valid_name "$_p" || die "--pass-env '$_p' is not a variable name"
   PASS+=( "$_p" )
 done
 [ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"

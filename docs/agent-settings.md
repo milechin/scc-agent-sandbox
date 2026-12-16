@@ -74,8 +74,7 @@ config or `--autobind NAME` add more, e.g. `--autobind .myagent` for another age
 # agents/scc-claude: the token lives in a mode-600 file, read at launch and passed in by name
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN
-# scc-sandbox.conf: or a variable already in your shell:
-#PASS_ENV=( ANTHROPIC_API_KEY )
+# or, for a one-off, a variable already in your shell: scc-sandbox run … --pass-env ANTHROPIC_API_KEY
 ```
 
 For a one-off, `--pass-env NAME` passes a variable that is set in your shell (the *name* goes on

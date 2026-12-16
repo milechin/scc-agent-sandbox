@@ -100,7 +100,7 @@ settings, so a run is not contaminated by them.
 
 Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
 sandbox from the environment token alone.
-For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY` (or `PASS_ENV` in the sandbox config), and empty `TOKEN_FILE` in the launcher.
+For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY` , and empty `TOKEN_FILE` in the launcher.
 
 For another agent, copy `agents/TEMPLATE`: the same settings, different values.
 

@@ -67,7 +67,7 @@ The project directory is the one other required input, and it comes from the com
 
 **Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
 the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
-variables), `RO_BINDS`, `PASS_ENV` (pass a variable by name), `AUTOBIND_DIRS` and `NAME`.
+variables), `RO_BINDS`, `AUTOBIND_DIRS` and `NAME`.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
@@ -117,12 +117,12 @@ run without editing the file (`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, 
 setting has a config key; the [settings reference](#settings-reference) lists each key with its
 flag. **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
 ignored, with a warning, so a stray one cannot change a run. (A variable you *name* as a
-credential, with `PASS_ENV` or `--pass-env`, is passed in by name; that is a different thing.)
+credential, with `--pass-env`, is passed in by name; that is a different thing.)
 
 How a flag and the config combine:
 
 - **A single value** (`IMAGE`, `WORKDIR`, `NAME`, `MAX_PROCS`): the flag replaces the config.
-- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`, `PASS_ENV`): the flags are **added** to
+- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`): the flags are **added** to
   the config's.
 - **An on/off switch** (`LMOD`, `HOST_TMPDIR`, `ALLOW_QSUB`, `VERBOSE`): on if either turns it on.
 - Relative paths in the config are relative to the config's directory; on the command line, to
@@ -259,13 +259,13 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `IMAGE` | `--image FILE` | the Singularity image |
 | `WORKDIR` | `--workdir DIR` | the project: the writable workspace and where the agent starts (`--work DIR --cwd DIR`) |
 | `NAME` | `--name NAME` | label used in the default run-directory name |
-| `PASS_ENV` | `--pass-env NAME` | variables already in your environment to pass in, by name |
+| — | `--pass-env NAME` | variables already in your environment to pass in, by name |
 | `LMOD=1` | `--lmod` | the `module` command: `/usr/local` and `/share`, read-only |
 | `RO_DIRS` | `--ro-dir PATH` | site directories to mount read-only, nested mounts included; `@scc` is the SCC's standard list |
 | `RO_BINDS` | `--ro-bind SRC:DST` | an extra read-only bind |
 | `HOST_TMPDIR=1` | `--host-tmpdir` | also bind the node's `$TMPDIR` read-write (never the host's `/tmp`; refused if `$TMPDIR` is `/tmp`) |
 | `MASKS` | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it, applied last. An absent path is skipped and reported; a path that *is* a mounted drive is a gate failure (see [How it works](docs/how-it-works.md)) |
-| `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `PASS_ENV` / `--pass-env` |
+| `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `--pass-env` |
 | `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see section 3 |
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
 | `AUTOBIND_DIRS` | `--autobind NAME` | instruction directory names (like `.claude`) to look for in the start directory and mount under the private `$HOME`. Default none; `scc-claude` adds `.claude` |
@@ -305,7 +305,7 @@ nothing to sit on and is skipped.
 - **Instructions are found automatically, when an agent asks:** `scc-claude` asks for `.claude`,
   so a project's `.claude/` has each populated subdirectory (`skills`, `agents`, …) mounted
   read-only under the private `$HOME`. `AUTOBIND_DIRS` / `--autobind` name others.
-- **A credential** goes in by name (a launcher's `TOKEN_FILE`, or `PASS_ENV`); the value is never
+- **A credential** goes in by name (a launcher's `TOKEN_FILE`, or `--pass-env`); the value is never
   on a command line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 
 Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/agent-settings.md).

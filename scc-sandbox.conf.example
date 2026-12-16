@@ -13,10 +13,6 @@ IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 # This file is only about the SANDBOX. Which agent runs, its arguments and its token live in the
 # agent's launcher (agents/scc-claude), which takes this file as --config.
 #
-# A credential variable that must reach the agent, by NAME (the value stays in your environment;
-# the launchers do this for you from a token file):
-#PASS_ENV=( ANTHROPIC_API_KEY )
-
 # SITE DIRECTORIES. By default the sandbox mounts ONLY the image, your --workdir (writable),
 # and your private home (the host's /tmp is never mounted, and its $TMPDIR only with
 # HOST_TMPDIR=1 below). None of the SCC's shared filesystems are there until you

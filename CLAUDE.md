@@ -33,7 +33,7 @@ it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is s
 credentials. `--workdir` is the writable workspace *and* the cwd (`--work` + `--cwd`). The
 config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables (an
 **internal** channel to `lib/` and to the child gate; see below):
-masks, binds, `RO_DIRS`, `PASS_ENV` names. `run` then hands the gate those *resolved* settings, not the raw
+masks, binds, `RO_DIRS`, `--pass-env` names. `run` then hands the gate those *resolved* settings, not the raw
 flags — forwarding the raw flags would source the config a second time and could disagree
 with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
 with `readlink -f`, so a symlink works (it used to be the documented failure).
@@ -52,7 +52,7 @@ sets the variables to a dummy token and sources `agents/lib.sh`.
 
 **The environment is not an interface.** The config is the main way to set things and flags are for
 one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`, `AUTOBIND_DIRS`,
-`VERBOSE`, `RO_BINDS`, `PASS_ENV`, ... each with a flag where a one-off makes sense). `scc-sandbox`
+`VERBOSE`, `RO_BINDS`, ... each with a flag where a one-off makes sense). `scc-sandbox`
 **unsets any `SANDBOX_*` variable it inherits** (warning with the names) before reading anything, so
 a stray one in a user's shell cannot silently change a run. The `SANDBOX_*` variables that `lib/`
 reads still exist, but only as the internal channel the launcher fills from the config and flags.
@@ -166,7 +166,7 @@ route was measured to log in (`claude -p` and the interactive TUI, no credential
 no remaining use, so it was removed rather than kept as a hole. Do not re-add a bind of a real-home
 file without a new reason.
 
-`PASS_ENV` / `--pass-env` (a launcher's `TOKEN_FILE` feeds it) is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
+`--pass-env` (a launcher's `TOKEN_FILE` feeds it) is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
 `-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
 a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
 `ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
@@ -285,7 +285,7 @@ These came out of building it, usually the hard way.
    `RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
-6. **Interactive login with a launcher token / `PASS_ENV` works** (the maintainer ran the TUI with a real
+6. **Interactive login with a launcher token works** (the maintainer ran the TUI with a real
    token, no credential file and no seed). It shows the theme picker on each run, because the home
    is clean by design.
 
@@ -310,7 +310,7 @@ These came out of building it, usually the hard way.
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
   singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
   from its model API, so using it needs a host-side proxy reachable from inside. The
-  network therefore stays open and a credential passed in (a launcher token / `PASS_ENV`) can be exfiltrated; the README states this under Known limits.
+  network therefore stays open and a credential passed in (a launcher token) can be exfiltrated; the README states this under Known limits.
 - **Ideas from Anthropic's secure-deployment guide that were considered and not built**
   (the page's container recipe is Docker; this is Singularity on a shared node with no
   root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd
