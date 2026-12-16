@@ -94,6 +94,9 @@ the gate and nothing else.
 An agent's settings (its executable, arguments and token) are a small file in `agents/`, chosen
 with `--agent`. Claude Code is shipped as `agents/claude.sh`.
 
+Read [Before you run an agent](#before-you-run-an-agent) first: the network is open, so a token
+you pass in can be sent out.
+
 1. **Once:** create a subscription token with `claude setup-token` and keep it in a mode-600 file,
    `~/.config/claude/claude-oauth-token`
    ([the steps](docs/claude-code.md#1-create-a-subscription-token-once)).
@@ -307,41 +310,22 @@ The gate verifies the *setup*. It does not make the sandbox a security boundary:
 open, the kernel is shared, and anything you mount and can read, the agent can read. Two checks
 are weaker than they sound: the privilege checks only confirm what Singularity already does (this
 repo does not enforce it), and the `qsub` block is shown by an empty SGE root, not by a refused
-live job. See [Known limits](#known-limits).
+live job. See [Before you run an agent](#before-you-run-an-agent).
 
 ## Workloads
 
 - **`software-test`** — evaluate a software-install agent: one package version hidden,
   prior versions readable, Lmod aware. `workloads/software-test/README.md`.
 
-## Known limits
+## Before you run an agent
 
-- **The network is open.** The sandbox shares the host network, so anything the agent can
-  read, including a credential passed in, can be sent to any host. Measured: an
-  unprivileged `singularity exec --net --network none` **does work** here (only `lo`
-  inside; the bridged `--net` is refused), so isolation is possible. It is **not
-  enabled, by decision**: an agent that needs its model API would then need a host-side
-  proxy reachable from inside, and that proxy will not be built.
-- **Everything you can read under the site dirs you mount, the agent can read.** With
-  `--ro-dir @scc`, `/project*`, `/restricted`, `/usr*` and the rest are bound read-only, and
-  POSIX permissions are the only filter. Mount fewer and the exposure shrinks with them. That includes `.env` files, keys and tokens in directories you can read.
-  Your own `$HOME` is replaced by the private one, so `~/.ssh` and `~/.aws` are not
-  there. If that matters, run evaluations as an account with narrow access.
-- **The kernel is shared.** Singularity gives mount, PID and IPC isolation, not a
-  separate kernel. gVisor and Firecracker would, but need root or a hypervisor, which a
-  shared compute node does not offer. No syscall filter is applied (`Seccomp: 0`); one
-  is possible with `--security seccomp:<profile>` but has not been measured here.
-- **The process cap is only a ceiling on a runaway fork loop.** It was measured to
-  reach the sandbox, not exercised under load. It counts every task you own on the node,
-  so a node busy with your other work leaves less room.
-- **Container-in-container is unresolved.** Nested Singularity fails in the pilot with
-  `libsubid.so.3: cannot open shared object file` — an alma8 binary against CentOS 7
-  libraries, *not* the setuid restriction that blocks containers under `bwrap`. The
-  host `starter-suid` is setuid, so retest on the alma8 image before concluding.
-- **The batch block is asserted, not demonstrated.** The SGE clients cannot load their
-  libraries on the CentOS 7 pilot, so the gate can only show `SGE_ROOT` and the spool
-  are empty, never that a live `qsub` is refused. Retest on alma8.
-- **The pilot image is CentOS 7.** Good for exercising the sandbox and `pkg.7` installs;
-  alma8 work needs the alma8 image. An agent whose references describe alma8 and
-  `/share/pkg.8` will disagree with what it sees inside.
-
+- **The network is open.** The sandbox shares the host network, so anything the agent can read,
+  including a token you pass in, can be sent to any host. This is deliberate: an agent needs its
+  model API, and closing the network would need a proxy that will not be built.
+- **Whatever you mount and can read, the agent can read.** With `--ro-dir @scc`, `/project*`,
+  `/restricted`, `/usr*` and the rest are readable to the extent your own permissions allow,
+  including `.env` files, keys and tokens in directories you can read. Mount only what the task
+  needs. Your own `$HOME` is replaced by a private one, so `~/.ssh` and `~/.aws` are not there. If
+  that still matters, run as an account with narrow access.
+- **The kernel is shared.** This is a Singularity container, not a virtual machine: it isolates
+  mounts, processes and IPC, with no separate kernel and no syscall filter.

@@ -71,7 +71,7 @@ inside by counting, never printing. Names are validated first — a name like
 `a[$(cmd)]` is refused and listed under `pass_env_missing=`, not expanded.
 
 **What this does not protect.** The agent holds the value, and the sandbox does not
-isolate the network (see [Known limits](../README.md#known-limits)), so a prompt-injected agent can
+isolate the network (see [Before you run an agent](../README.md#before-you-run-an-agent)), so a prompt-injected agent can
 send it anywhere. Prefer a scoped credential you can revoke. For Claude Code, per its
 documentation:
 

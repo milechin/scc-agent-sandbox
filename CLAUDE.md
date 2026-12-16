@@ -300,6 +300,10 @@ These came out of building it, usually the hard way.
    assistant. Known quirk when testing from `/scratch` with `--host-tmpdir`: `$TMPDIR` is bound read-write, so a
    write beside the workdir succeeds there. That is the scratch bind, not the workdir.
 
+8. **The process cap (`MAX_PROCS`) is only a ceiling on a runaway fork loop.** The gate checks that it
+   reaches the sandbox; it was never exercised under load, and it counts every task the user owns on
+   the node, so a node busy with other work leaves less room.
+
 ## Decided and reverted — do not relitigate without new information
 
 - **Auto-discovering a project config** (`./.scc-sandbox.conf`) was declined by the maintainer: the
@@ -315,7 +319,7 @@ These came out of building it, usually the hard way.
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
   singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
   from its model API, so using it needs a host-side proxy reachable from inside. The
-  network therefore stays open and a credential passed in (an agent-file token) can be exfiltrated; the README states this under Known limits.
+  network therefore stays open and a credential passed in (an agent-file token) can be exfiltrated; the README states this under "Before you run an agent".
 - **Ideas from Anthropic's secure-deployment guide that were considered and not built**
   (the page's container recipe is Docker; this is Singularity on a shared node with no
   root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd
