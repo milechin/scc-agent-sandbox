@@ -3,7 +3,7 @@
 #
 #   scc-sandbox --config FILE --workdir DIR --agent claude   # an agent, live on your terminal
 #   scc-sandbox --config FILE --workdir DIR --shell          # a shell in the sandbox
-#   scc-sandbox --config FILE --workdir DIR --cmd 'COMMAND'      # scripted; output captured
+#   scc-sandbox --config FILE --workdir DIR --cmd 'COMMAND'  # scripted; output captured
 #   scc-sandbox --image IMG --shell                          # a bare shell, no config at all
 #   scc-sandbox verify [same flags]                          # prove the sandbox; run nothing
 # (`run` is the default verb: `scc-sandbox run …` means the same.)
@@ -34,7 +34,7 @@
 #   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
 #                       `ps` and argv.txt. Credentials go through --pass-env.
 #   --shell             a shell (with --cmd: COMMAND, live on your terminal)
-#   --cmd COMMAND           run COMMAND; captured to the run directory
+#   --cmd COMMAND       run COMMAND; captured to the run directory
 #   --work DIR          the writable workspace (alone: no cd)    default $OUT/work   (run only)
 #   --cwd DIR           start in DIR                                                (run only)
 #   --out DIR           run directory; default $PWD/sandbox_files/<name>-<stamp>    (run only)
