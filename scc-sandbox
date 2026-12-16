@@ -42,8 +42,6 @@
 #   --meta K=V *        extra line for run.meta
 #   --note TEXT *       extra line for the gate header and the shell banner
 #
-#   --autobind DIR *    mount DIR (a name like .claude) found in the working directory, under the
-#                       private $HOME (or AUTOBIND_DIRS). Default: none.
 #
 # `run` needs --shell or --cmd. To start a particular agent (executable, arguments, token) use its
 # settings file in agents/ with --agent NAME (or --agent ./path.sh): it turns its own settings into
@@ -105,7 +103,7 @@ join_nl() { local IFS=$'\n'; printf '%s' "$*"; }
 
 A_CONFIG=""; A_WORKDIR=""; A_IMAGE=""; A_OUT=""; A_WORK=""; A_CWD=""; A_NAME=""; A_CMD=""
 SHELL_MODE=0; CMD_GIVEN=0
-A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0; A_QSUB=0; A_MAXPROCS=""; A_VERBOSE=0; A_ROBINDS=(); A_PASS=(); A_AUTOBIND=(); A_AGENT=""; A_AGENT_ARGS=(); AGENT_START_CMD=""
+A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0; A_QSUB=0; A_MAXPROCS=""; A_VERBOSE=0; A_ROBINDS=(); A_PASS=(); A_AGENT=""; A_AGENT_ARGS=(); AGENT_START_CMD=""
 GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -132,8 +130,6 @@ while [ $# -gt 0 ]; do
                  A_PASS+=( "$2" ); shift 2 ;;
     --agent)     need "$1" $#; A_AGENT=$2; shift 2 ;;
     --)          shift; A_AGENT_ARGS=( "$@" ); break ;;
-    --autobind)  need "$1" $#; [[ $2 =~ ^[A-Za-z0-9._-]+$ ]] || die "--autobind wants a directory NAME like .claude, got '$2'"
-                 A_AUTOBIND+=( "$2" ); shift 2 ;;
     --mask)      need "$1" $#
                  # Empty or "/" would hide nothing useful or the whole container.
                  [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
@@ -157,7 +153,7 @@ done
 IMAGE=""; WORKDIR=""; NAME=""
 AGENT_EXECUTABLE=""; AGENT_ARGS=(); AGENT_BIN=""; AGENT_CMD=""; TOKEN_FILE=""; TOKEN_ENV=""   # moved to agents/
 MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); PASS_ENV=(); LMOD=0
-ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0; AUTOBIND_DIRS=()
+ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
   [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
@@ -252,10 +248,7 @@ for _b in "${A_ROBINDS[@]:-}"; do [ -n "$_b" ] && RO_BINDS+=( "$_b" ); done
 [ -z "$MAX_PROCS" ] || [[ $MAX_PROCS =~ ^[0-9]+$ ]] || die "MAX_PROCS wants a number, got '$MAX_PROCS'"
 [ -z "$MAX_PROCS" ] || export SANDBOX_MAX_PROCS=$MAX_PROCS
 if [ "$A_VERBOSE" = 1 ] || [ "${VERBOSE:-0}" = 1 ]; then export SANDBOX_VERBOSE=1; fi
-export SANDBOX_AUTOBIND_DIRS="${AUTOBIND_DIRS[*]:-} ${A_AUTOBIND[*]:-}"
 if [ -n "$WORKDIR" ]; then
-  # The project's own .claude/ (skills, agents) is found from the working directory.
-  export SANDBOX_AUTOBIND_FROM="$WORKDIR"
   METAS+=( "workdir=$WORKDIR" )
 fi
 [ -n "$A_CONFIG" ] && METAS+=( "config=$A_CONFIG" )
@@ -365,7 +358,7 @@ fi
   # Workload fields first: what the run was ABOUT, in the workload's own words.
   for _m in "${METAS[@]:-}"; do [ -n "$_m" ] && echo "$_m"; done
   echo "host=$(hostname)"; echo "nslots=${NSLOTS:-unset}"
-  echo "cwd=$PWD"; echo "autobound=${SANDBOX_AUTOBOUND[*]:-none}"
+  echo "cwd=$PWD"
   # Paths and names only. Never the contents -- one of these is usually a credential.
   echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
   echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"
@@ -412,7 +405,6 @@ if [ "$SHELL_MODE" = 1 ]; then
     else
       _row "mounted" "no site directories (add with --ro-dir or RO_DIRS)"
     fi
-    [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && _row "agent dirs" "${SANDBOX_AUTOBOUND[*]} <- found in ${SANDBOX_AUTOBIND_FROM:-$PWD}, mounted under \$HOME"
     echo
     echo "   Writable besides the above: the private /tmp$([ -n "${SANDBOX_HOST_TMPDIR:-}" ] && echo " and the host's \$TMPDIR"). The image and mounted site directories are read-only."
     echo "   Type 'exit' to leave."

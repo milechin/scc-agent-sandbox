@@ -109,13 +109,6 @@ while IFS= read -r _np; do
   fi
 done < "$SBX_OUTDIR/probes/_nested.list"
 t nested "$_nn"
-# If an instruction directory was auto-discovered, it must be readable AND its parent must
-# still be WRITABLE -- binding the whole config directory read-only would stop an agent
-# writing its own state.
-if [ -n "$SBX_AB0" ]; then
-  t abread "$(ls -A "$HOME/$SBX_AB0" 2>/dev/null | wc -l)"
-  touch "$HOME/${SBX_AB0%%/*}/.probe" 2>/dev/null && { t abparent rw; rm -f "$HOME/${SBX_AB0%%/*}/.probe"; } || t abparent ro
-fi
 # Workload probes, last, each in a subshell so one cannot disturb the next.
 for _pf in "$SBX_OUTDIR"/probes/[0-9]*.sh; do
   [ -f "$_pf" ] && ( . "$_pf" )
@@ -178,12 +171,11 @@ sandbox_verify() {
   printf '%s\n' "${SANDBOX_MASKED[@]:-}"    > "$OUT/probes/_masked.list"
   printf '%s\n' "${SANDBOX_RO_NESTED[@]:-}" > "$OUT/probes/_nested.list"
 
-  local AB0=${SANDBOX_AUTOBOUND[0]:-} SITE0=${SANDBOX_SITE_BOUND[0]:-} kv
+  local SITE0=${SANDBOX_SITE_BOUND[0]:-} kv
   # The gate's container only: the workload's probe values must not reach the real run.
   local GATE_ENV=( "${SANDBOX_ENV[@]}"
     "SINGULARITYENV_SBX_OUTDIR=$OUT" "SINGULARITYENV_SBX_WORK=$WORK"
     "SINGULARITYENV_SBX_SELF=$SANDBOX_SELF_DIR" "SINGULARITYENV_SBX_SITE0=$SITE0"
-    "SINGULARITYENV_SBX_AB0=$AB0"
     "SINGULARITYENV_SBX_PASSENV=${SANDBOX_PASS_ENV_SET[*]:-}" )
   for kv in "${GATE_PROBE_ENV[@]:-}"; do
     [ -n "$kv" ] && GATE_ENV+=( "SINGULARITYENV_$kv" )
@@ -318,16 +310,6 @@ sandbox_verify() {
     printf '  ok    %-46s %s entries (isolated)\n' "\$HOME is NOT the real home" "$(g homecount)"; pass=$((pass+1))
   else
     printf '  FAIL  %-46s %s entries — the real home is exposed\n' "\$HOME is NOT the real home" "$(g homecount)"; fail=$((fail+1))
-  fi
-
-  if [ -n "$AB0" ]; then
-    echo "  --- agent instructions (auto-bound from $PWD) ---"
-    if [ "$(g abread)" -gt 0 ] 2>/dev/null; then
-      printf '  ok    %-46s %s entries\n' "\$HOME/$AB0 readable" "$(g abread)"; pass=$((pass+1))
-    else
-      printf '  FAIL  %-46s empty or missing\n' "\$HOME/$AB0 readable"; fail=$((fail+1))
-    fi
-    gate_check "\$HOME/${AB0%%/*} still writable" rw       "$(g abparent)"
   fi
 
   echo "  --- harness ---"

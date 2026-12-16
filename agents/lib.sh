@@ -13,7 +13,6 @@
 #   AGENT_ARGS         array of arguments it is always started with (may be empty)
 #   TOKEN_FILE         a mode-600 file holding the agent's token (optional)
 #   TOKEN_ENV          the variable the agent reads the token from (needed with TOKEN_FILE)
-#   AGENT_AUTOBIND     array of instruction directory names to mount from the start directory
 #
 # `--agent NAME` is looked up in THIS clone's agents/ directory only, never in the current or the
 # working directory: the file is sourced shell, and the agent can write the workdir, so a lookup
@@ -22,11 +21,11 @@
 
 # scc_agent_load SPEC MODE EXTRA_ARGS...
 #   SPEC  an agent name or a path; MODE is run or verify (verify never reads the token).
-# Appends to the caller's RO_BINDS, SANDBOX_SETENV, A_PASS and A_AUTOBIND, exports the token into
+# Appends to the caller's RO_BINDS, SANDBOX_SETENV and A_PASS, exports the token into
 # the caller's environment (by name only; never on a command line), and sets AGENT_START_CMD to
 # the shell-quoted command line that starts the agent. Dies (the caller's die) on a bad setting.
 scc_agent_load() {
-  local spec=$1 mode=$2 file a; shift 2
+  local spec=$1 mode=$2 file; shift 2
   local post=( "$@" )
   if [[ $spec == */* ]]; then file=$(abs "$spec" "$PWD")
   else
@@ -37,7 +36,7 @@ scc_agent_load() {
 
   # Every setting initialised first, so a variable of the same name in your environment cannot
   # leak in as if the file had set it.
-  AGENT_NAME=""; AGENT_EXECUTABLE=""; AGENT_ARGS=(); TOKEN_FILE=""; TOKEN_ENV=""; AGENT_AUTOBIND=()
+  AGENT_NAME=""; AGENT_EXECUTABLE=""; AGENT_ARGS=(); TOKEN_FILE=""; TOKEN_ENV=""
   # shellcheck disable=SC1090
   set +u; . "$file"; set -u
   [ -n "$AGENT_NAME" ] || AGENT_NAME=$(basename "$file" .sh)
@@ -72,12 +71,6 @@ scc_agent_load() {
       unset _tok
     fi
   fi
-
-  for a in "${AGENT_AUTOBIND[@]:-}"; do
-    [ -n "$a" ] || continue
-    [[ $a =~ ^[A-Za-z0-9._-]+$ ]] || die "$AGENT_NAME: AGENT_AUTOBIND '$a' is not a directory name"
-    A_AUTOBIND+=( "$a" )
-  done
 
   # What `run` starts when you give no --cmd/--shell: the executable, its settings' arguments,
   # then the ones after `--`; shell-quoted so a space or a quote reaches the agent as written.

@@ -13,4 +13,3 @@ AGENT_EXECUTABLE=$HOME/.local/bin/claude             # where Claude Code install
 AGENT_ARGS=( )                                       # arguments it always starts with, e.g. ( --model sonnet )
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
 TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN                    # the variable Claude Code reads it from
-AGENT_AUTOBIND=( .claude )                           # its skills/agents, found in the working directory

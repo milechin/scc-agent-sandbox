@@ -7,4 +7,3 @@ AGENT_EXECUTABLE=$HOME/.local/bin/myagent   # the agent's executable
 AGENT_ARGS=( )                              # arguments it always starts with
 TOKEN_FILE=                                 # a mode-600 file holding its token (empty: none)
 TOKEN_ENV=                                  # the variable the agent reads the token from
-AGENT_AUTOBIND=( )                          # instruction dirs to mount from the working dir, e.g. ( .gemini )

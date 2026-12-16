@@ -112,7 +112,6 @@ apply_sandbox_limits() {
 # Input (globals, optional): SANDBOX_SETENV (array of VAR=VAL, non-secret, put in the
 #       sandbox's environment -- they are visible on the `env` command line and in argv.txt)
 # Sets: SANDBOX_ARGS (array)  SANDBOX_ENV (array of VAR=VAL)
-#       SANDBOX_AUTOBOUND (array of instruction dirs discovered in the launch dir)
 #       SANDBOX_RO_NESTED (array of nested mounts bound :ro under the site dirs)
 #       SANDBOX_SITE_BOUND (array of site dirs actually bound :ro)
 #       SANDBOX_MASKED / SANDBOX_MASK_SKIPPED / SANDBOX_MASK_SAMEDST
@@ -324,43 +323,6 @@ build_sandbox_args() {
     [ -e "${rb%%:*}" ] && SANDBOX_ARGS+=( --bind "$rb:ro" )
   done <<< "${SANDBOX_RO_BINDS:-}"
 
-  # Same idea, discovered instead of declared: if the directory the run was launched
-  # from holds an agent's instruction directory, mount it into the private home so the
-  # agent finds it from any cwd. Saves writing out the SANDBOX_RO_BINDS block by hand
-  # for the common case of `cd <agent repo>; scc-sandbox run`.
-  #
-  # SUBDIRECTORIES, NOT THE PARENT. Binding <name> itself read-only would make the
-  # whole config directory read-only inside, and an agent that writes its state there
-  # (Claude Code writes settings, transcripts and todos into ~/.claude) would be unable
-  # to start -- and the run's own transcript, usually the thing being collected, would
-  # never be produced. Binding one level down leaves $HOME/<name> writable.
-  #
-  # Loose files directly inside <name> are deliberately skipped: a project-scope
-  # settings.json or CLAUDE.md bound at user scope would change its meaning, and it is
-  # the harness author's environment leaking into a run that exists to observe the
-  # agent unaided.
-  #
-  # AGENT-AGNOSTIC, JUST BARELY. The mechanism knows nothing about any agent; ".claude"
-  # appears only as a default directory NAME. Override it for another agent's layout,
-  # or set it empty to switch the whole thing off:
-  #   SANDBOX_AUTOBIND_DIRS=".config/some-agent"   SANDBOX_AUTOBIND_DIRS=""
-  # SANDBOX_AUTOBIND_FROM overrides the source directory when it is not the cwd.
-  SANDBOX_AUTOBOUND=()
-  local ab_from=${SANDBOX_AUTOBIND_FROM:-$PWD} ab_name ab_sub
-  for ab_name in ${SANDBOX_AUTOBIND_DIRS-}; do
-    [ -d "$ab_from/$ab_name" ] || continue
-    for ab_sub in "$ab_from/$ab_name"/*/; do
-      [ -d "$ab_sub" ] || continue          # no match: the glob came back literal
-      ab_sub=${ab_sub%/}
-      # Skip empty ones. An empty .claude/agents next to a populated .claude/skills is
-      # perfectly normal, the bind would provide nothing, and binding it anyway makes
-      # the gate's readability check fail on a repo that is not actually broken.
-      [ -n "$(ls -A "$ab_sub" 2>/dev/null)" ] || continue
-      SANDBOX_ARGS+=( --bind "$ab_sub:$HOME/$ab_name/$(basename "$ab_sub"):ro" )
-      SANDBOX_AUTOBOUND+=( "$ab_name/$(basename "$ab_sub")" )
-    done
-  done
-
   # ---- 7. MASKS, LAST ---------------------------------------------------------
   # Everything above this line is visible; everything here is hidden. Appending in
   # this order is the entire blinding guarantee -- see the header.
@@ -492,8 +454,8 @@ build_sandbox_args() {
   #
   # The split is the agent-agnostic rule. A case file describes a package and must stay
   # reusable against anyone's agent, so the path to one particular checkout does not
-  # belong in it -- it belongs with whoever launches that agent, next to
-  # SANDBOX_AUTOBIND_FROM. Both were briefly kept in the case file and it immediately
+  # belong in it -- it belongs with whoever launches that agent, with
+  # whoever launches that agent. It was briefly kept in the case file and it immediately
   # hardcoded a local clone path into it.
   #
   # A string, not an array, for the same reason as SANDBOX_RO_BINDS: bash arrays cannot

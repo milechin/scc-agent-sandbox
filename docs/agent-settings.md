@@ -43,30 +43,11 @@ applied`, `scc-sandbox run` warns, and `run.meta` records `masked` and
 `mask_skipped`. The gate also counts entries inside every applied mask, so these are
 verified from within the container rather than trusted by construction.
 
-**Where an agent finds its instructions — the automatic version.** Run from a directory
-containing a `.claude/`, and each populated subdirectory of it is mounted read-only at
-the matching place under the private `$HOME`:
-
-```
-./.claude/skills  ->  $HOME/.claude/skills   (read-only)
-./.claude/agents  ->  $HOME/.claude/agents   (read-only)
-```
-
-So `cd <agent repo>; scc-sandbox run --config my.conf --agent claude` needs nothing extra: the agent
-finds its instructions at user scope from any working directory. The banner lists what
-was picked up, and `run.meta` records it as `autobound=`.
-
-Note what is deliberately *not* bound. **Subdirectories, never `.claude` itself** —
-binding the parent read-only would leave the agent unable to write its own state, and
-Claude Code writes settings, todos and transcripts into `~/.claude`, so it would fail
-to start and the transcript you were collecting would never exist. **Loose files** such
-as `settings.json` or `CLAUDE.md` are skipped too: they are project-scope, and binding
-them at user scope changes their meaning. **Empty subdirectories** are skipped, as the
-bind would provide nothing.
-
-The core mounts nothing by default. An agent's settings file asks for its directory (`agents/claude.sh` sets
-`AGENT_AUTOBIND=( .claude )`, which becomes `--autobind .claude`); `AUTOBIND_DIRS` in the sandbox
-config or `--autobind NAME` add more, e.g. `--autobind .myagent` for another agent.
+**Where an agent finds its instructions.** Nothing is mounted for it. The agent starts in
+`--workdir`, so a project's `.claude/skills` and `.claude/agents` are found there as project scope,
+and they are writable like the rest of the workdir. (An automatic read-only mount of them under the
+private `$HOME` existed and was removed: measured with Claude Code's debug log, it made every skill
+load twice.)
 
 ## Passing a credential by name
 
@@ -114,10 +95,10 @@ sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bou
 read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.
 
-**The manual version.** The shell starts in `$HOME`, not your repo,
+**If the instructions are not in `--workdir`.** The shell starts in `$HOME`, not your repo,
 so a project-scope agent finds nothing until you `cd` — and every repo path is
 read-only inside, so it would then be working somewhere it cannot write. Mounting the
-instructions into the private home avoids both (this is what the automatic version above does):
+instructions into the private home avoids both:
 
 ```bash
 RO_BINDS=( "$R/.claude/skills:$HOME/.claude/skills"        # in the config, one entry each

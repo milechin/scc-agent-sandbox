@@ -44,7 +44,7 @@ about the sandbox (they now die with a pointer). `agents/<name>.sh` is a setting
 `agents/lib.sh` (sourced by `scc-sandbox`) loads it for `--agent NAME`. It only adds *flag values*
 to the lists the launcher already has — `--ro-bind` + `PREPEND_PATH` for an executable under
 `$HOME` (`readlink -f`, bound at the same path), a `--pass-env` name for the token (read from
-`TOKEN_FILE` into the launcher's own environment, `run` only, never a flag), `--autobind`, and a
+`TOKEN_FILE` into the launcher's own environment, `run` only, never a flag), and a
 live `--shell --cmd` start — so it never composes an argv and "verified is what runs" holds.
 Arguments after `--` go to the agent. **`--agent NAME` is looked up in the clone's `agents/` only,
 never in the cwd or workdir**: it is sourced code and the agent can write the workdir. A path
@@ -54,7 +54,7 @@ copy `agents/TEMPLATE.sh`. Never test with `agents/claude.sh` as-is: it reads th
 use a scratch settings file with a dummy token.
 
 **The environment is not an interface.** The config is the main way to set things and flags are for
-one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`, `AUTOBIND_DIRS`,
+one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`,
 `VERBOSE`, `RO_BINDS`, ... each with a flag where a one-off makes sense). `scc-sandbox`
 **unsets any `SANDBOX_*` variable it inherits** (warning with the names) before reading anything, so
 a stray one in a user's shell cannot silently change a run. The `SANDBOX_*` variables that `lib/`
@@ -155,13 +155,14 @@ Two consequences that are easy to break:
   so the agent sees its own run and no other. `$emptydir` must therefore be mode 755
   and live outside the harness tree.
 
-Section 6 also **auto-discovers** an agent's instruction directory in the launch
-directory (`--autobind` / `AUTOBIND_DIRS`, default none; `agents/claude.sh` asks for `.claude`) and binds each populated
-subdirectory under the private `$HOME`. Subdirectories only: binding the config parent
-read-only would stop the agent writing its own state, which is the transcript you were
-trying to collect. Keeping the mechanism generic and the agent name in a default value
-is what keeps it inside the agent-agnostic rule — do not grow agent-specific logic
-around it.
+**There is no instruction-directory autobind.** `lib/sandbox.sh` used to find an agent's `.claude/`
+in the launch directory and bind each populated subdirectory read-only under the private `$HOME`
+(`--autobind`, `AUTOBIND_DIRS`, `AGENT_AUTOBIND`, the gate's readable/writable-parent checks,
+`autobound=` in `run.meta`). Measured with Claude Code 2.1.x and its debug log: the agent starts in
+`--workdir`, finds the project's `.claude/skills` as project scope on its own, and with the autobind
+on it listed each skill twice (user 1 + project 1) and skipped the sub-agent as a duplicate. The
+maintainer had it removed. Only a launch directory that differs from `--workdir` (the old
+software-test habit) would need it back; do not re-add it without that need.
 
 **There is no `SANDBOX_HOME_FILES`.** It bound a credential file read-write into the private
 home, which made it the only write path from the sandbox back into the real home. Once the token

@@ -4,8 +4,8 @@ Part of the [scc-sandbox README](../README.md).
 
 This section is specific to Claude Code; the core itself is agent-agnostic (see the end of
 the section for another agent). Claude Code needs three things inside: its **binary**, its
-**credential**, and its **instructions** (`.claude/` in the directory you start from, mounted
-automatically).
+**credential**, and its **instructions** (a `.claude/` in `--workdir` is found there as project scope; nothing
+is mounted for it).
 
 ### 1. Create a subscription token (once)
 
@@ -42,7 +42,6 @@ AGENT_EXECUTABLE=$HOME/.local/bin/claude             # bound in, put on PATH, an
 AGENT_ARGS=( )                                       # optional: e.g. ( --model sonnet )
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
 TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN                    # the variable Claude Code reads it from
-AGENT_AUTOBIND=( .claude )                           # the project's skills/agents are found
 ```
 
 ```bash
@@ -63,7 +62,7 @@ it sees a directory) on each run.
 **With flags only** (no config), the same two needs are met like this:
 
 ```bash
-cd /projectnb/<your-project>/my-agent                    # ./.claude/skills is picked up
+cd /projectnb/<your-project>/my-agent                    # its ./.claude/skills is found (project scope)
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 CLAUDE=$(readlink -f ~/.local/bin/claude)                # readlink -f: binding the symlink would dangle
 
@@ -71,7 +70,6 @@ export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # 
 scc-sandbox run --image "$IMG" --workdir "$PWD" \
     --ro-bind "$CLAUDE:$HOME/.local/bin/claude" --setenv PREPEND_PATH=$HOME/.local/bin \
     --pass-env CLAUDE_CODE_OAUTH_TOKEN \
-    --autobind .claude \
     --shell --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'
 ```
 
@@ -82,7 +80,6 @@ piece does:
 |---|---|---|
 | `--ro-bind` + `--setenv PREPEND_PATH` | `AGENT_EXECUTABLE` | puts the binary in the sandbox and on its `PATH` |
 | `--pass-env` | `TOKEN_FILE` + `TOKEN_ENV` | the credential, passed by name |
-| `--autobind .claude` | `AGENT_AUTOBIND` | the project's instruction directory |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
@@ -102,8 +99,8 @@ Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authentic
 sandbox from the environment token alone.
 For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY`, and empty `TOKEN_FILE` in your copy of the agent file.
 
-For another agent, copy `agents/TEMPLATE`: the same settings, different values.
+For another agent, copy `agents/TEMPLATE.sh`: the same settings, different values.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
-`argv.txt` recording exactly what ran — including `autobound=`, so a run says what it was given.
+`argv.txt` recording exactly what ran.
 

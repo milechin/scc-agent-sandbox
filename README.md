@@ -177,7 +177,7 @@ scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude --cmd "c
 ```
 
 `agents/claude.sh` is the one shipped; edit its first lines (or copy it): `AGENT_EXECUTABLE`,
-`AGENT_ARGS`, `TOKEN_FILE`, `TOKEN_ENV`, `AGENT_AUTOBIND`. For another agent (Gemini, …) copy
+`AGENT_ARGS`, `TOKEN_FILE`, `TOKEN_ENV`. For another agent (Gemini, …) copy
 `agents/TEMPLATE.sh` to `agents/<agent>.sh` and fill it in. **Nothing is copied into your working
 directory:** a bare name is looked up in this clone's `agents/` only, never in the current or
 working directory (the file is sourced code and the agent can write the workdir). To keep your own
@@ -192,7 +192,7 @@ copy anywhere, give its path: `--agent ./my-claude.sh`.
 
 That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
 purpose, so the TUI shows its first-run setup screens on each run. Without `--agent`, the same
-is done with flags (`--ro-bind`, `--pass-env`, `--autobind`); the page shows how.
+is done with flags (`--ro-bind`, `--pass-env`); the page shows how.
 
 ### Where to clone it, and where to run it from
 
@@ -202,8 +202,7 @@ there when the job lands on a compute node.
 
 **Run it from wherever the results belong.** `sandbox_files/<name>-<stamp>/` is written to
 the directory you run *from*, not the clone — the harness is a mechanism, not a data
-store. So the usual invocation is from the agent under test, which also gets its
-instructions mounted automatically (see [docs/agent-settings.md](docs/agent-settings.md)):
+store. So the usual invocation is from the agent under test:
 
 ```bash
 S=/projectnb/<your-project>/scc-agent-sandbox   # the clone, once
@@ -271,7 +270,6 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `--pass-env` |
 | `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see section 3 |
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
-| `AUTOBIND_DIRS` | `--autobind NAME` | instruction directory names (like `.claude`) to look for in the working directory (or where you ran from, without --workdir) and mount under the private `$HOME`. Default none; `agents/claude.sh` adds `.claude` |
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
 | — | `--shell`, `--shell --cmd STR`, `--cmd STR` | `run`, one is required: a shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
@@ -306,9 +304,9 @@ nothing to sit on and is skipped.
 
 - **An agent's own prior runs** are an answer key: its `sandbox_files/` is masked for you when
   the run directory lies inside `--workdir`, and any other path of that kind goes in `MASKS`.
-- **Instructions are found automatically, when an agent asks:** `agents/claude.sh` asks for `.claude`,
-  so a project's `.claude/` has each populated subdirectory (`skills`, `agents`, …) mounted
-  read-only under the private `$HOME`. `AUTOBIND_DIRS` / `--autobind` name others.
+- **A project's own `.claude/` (skills, sub-agents)** needs nothing: the agent starts in `--workdir`
+  and finds it there as project scope. (An automatic read-only mount of it under the private
+  `$HOME` was built and removed: it only made Claude list each skill twice.)
 - **A credential** goes in by name (an agent's `TOKEN_FILE`, or `--pass-env`); the value is never
   on a command line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 
