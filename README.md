@@ -12,7 +12,6 @@ scc-sandbox.conf.example     a commented project config to copy; install.sh puts
 lib/sandbox.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
-run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
 docs/                        claude-code.md, agent-settings.md, how-it-works.md — the long form
 ```
 
@@ -140,7 +139,7 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 quick start does, puts results in `sandbox_files/`, which is `.gitignored`.
 
 **Symlinks are fine.** Every script finds its real location with `readlink -f`, so
-`install.sh` (or your own `ln -s`) can put `scc-sandbox` or either wrapper in
+`install.sh` (or your own `ln -s`) can put `scc-sandbox` (or `software-test.sh`) in
 `~/bin` and the clone can live anywhere. (This used to be the opposite: scripts resolved
 their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
 

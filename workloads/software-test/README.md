@@ -24,12 +24,12 @@ Needs a compute node (`$NSLOTS` set), and a clone as described in the main READM
 ```bash
 cd /projectnb/<your-project>/scc-agent-sandbox
 
-./verify-sandbox.sh workloads/software-test/cases/fftw-3.3.8.env   # prove the sandbox for this case
-./run-agent.sh      workloads/software-test/cases/fftw-3.3.8.env --shell
+workloads/software-test/software-test.sh verify workloads/software-test/cases/fftw-3.3.8.env   # prove the sandbox for this case
+workloads/software-test/software-test.sh run    workloads/software-test/cases/fftw-3.3.8.env --shell
 ```
 
-`verify-sandbox.sh` and `run-agent.sh` are wrappers for `software-test.sh verify` and
-`software-test.sh run`, kept so old invocations work. **The case files moved**: the old
+**The case files moved** (and the old `run-agent.sh` / `verify-sandbox.sh` wrappers are gone; call
+`software-test.sh verify|run`): the old
 `cases/fftw-3.3.8.env` is now `workloads/software-test/cases/fftw-3.3.8.env`. Any case file
 at any path still works, since the path is an argument.
 
@@ -64,7 +64,7 @@ BLIND_PATHS=(               # anything else to hide
 )
 ```
 
-Run `./verify-sandbox.sh <case>` after writing one. It catches mistakes — a
+Run `workloads/software-test/software-test.sh verify <case>` after writing one. It catches mistakes — a
 `PRIOR_VER` that does not exist under `PKG_ROOT` fails as unreadable.
 
 ### Flags
@@ -92,8 +92,8 @@ is complete. That is what you want for exercising an agent's behaviour, or the s
 itself, when no version needs hiding.
 
 ```bash
-./verify-sandbox.sh --image /share/singularity/images/files/scc-centos7-2023-06-01.simg
-./run-agent.sh      --image /share/singularity/images/files/scc-centos7-2023-06-01.simg --shell
+workloads/software-test/software-test.sh verify --image /share/singularity/images/files/scc-centos7-2023-06-01.simg
+workloads/software-test/software-test.sh run    --image /share/singularity/images/files/scc-centos7-2023-06-01.simg --shell
 ```
 
 The image normally comes from the case, so give it with `--image` or `SANDBOX_IMAGE`;

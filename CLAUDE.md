@@ -85,9 +85,9 @@ through the `scc-sandbox` CLI:
   `"$PKG_ROOT/$PKG/$VER"` collapses to `"$PKG_ROOT//"`, which exists, so an unguarded `-d`
   test masks the entire package tree while the gate reports a clean blind. The core cannot
   catch this (it only sees a path), which is why the guard lives in the workload.
-- **`run-agent.sh`, `verify-sandbox.sh`** (repo root) — thin wrappers for the above, kept
-  so old invocations work. The bundled case moved from `cases/` to
-  `workloads/software-test/cases/` and the old path is intentionally gone.
+- The bundled case moved from `cases/` to `workloads/software-test/cases/` and the old path is
+  intentionally gone. The root wrappers `run-agent.sh` / `verify-sandbox.sh` were removed: call
+  `software-test.sh run|verify` directly.
 
 **Workload probes must not leak into the real run.** `--probe-env` values reach the gate's
 container only; `--setenv` reaches both. Putting a value the agent must not see (a version
@@ -182,11 +182,11 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ./scc-sandbox verify --image $IMG --ro-dir @scc           # …with the SCC dirs mounted: 17 — run after ANY lib/ change
 ./scc-sandbox run    --image $IMG --ro-dir @scc --mask DIR --cmd '…'   # a workload-free run
 ./scc-sandbox run    --config my.conf --workdir DIR       # the agent from a config, in DIR (see scc-sandbox.conf.example)
-C=workloads/software-test/cases/fftw-3.3.8.env
-./verify-sandbox.sh $C                                    # the gate with the software-test checks
-./run-agent.sh      $C --shell                            # interactive, inside the sandbox
-./run-agent.sh      $C --agent-cmd '…'                    # scripted; output captured to $OUT
-SANDBOX_VERBOSE=1 ./verify-sandbox.sh $C                  # restore Singularity INFO/WARNING
+ST=workloads/software-test/software-test.sh; C=workloads/software-test/cases/fftw-3.3.8.env
+$ST verify $C                                    # the gate with the software-test checks
+$ST run    $C --shell                            # interactive, inside the sandbox
+$ST run    $C --agent-cmd '…'                    # scripted; output captured to $OUT
+SANDBOX_VERBOSE=1 $ST verify $C                  # restore Singularity INFO/WARNING
 shellcheck scc-sandbox lib/*.sh workloads/software-test/*.sh   # sources carry shellcheck directives; not installed by default
 ```
 
@@ -302,7 +302,7 @@ These came out of building it, usually the hard way.
   `scc-sandbox verify`, and on workloads never composing an argv.
 - **Case files in `cases/` at the root** (kept via a symlink or left in place) were
   declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
-  now `workloads/software-test/cases/fftw-3.3.8.env`. The wrappers still take any path.
+  now `workloads/software-test/cases/fftw-3.3.8.env`. `software-test.sh` takes a case at any path.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
   read-write, which is right for interactive work and wrong for a sandbox. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.
