@@ -281,12 +281,9 @@ fi
 # against a mount point anyway. (A credential is not a file here: it is passed by name, see
 # TOKEN_FILE / PASS_ENV.)
 #
-# Why an agent needs this at all: the private home is empty, so an interactive agent
-# re-runs first-time setup on every run. For Claude Code that is the theme picker, the
-# login prompt, and then the folder-trust dialog -- all of it state in ~/.claude.json.
-# `claude -p` skips all three, which is why a scripted run can work while an interactive
-# one still shows the setup screens. tools/claude-home.sh
-# builds a minimal seed; see the README.
+# Empty by default, on purpose: the private home is clean, so the agent starts with none of
+# the user's local settings. (For Claude Code that means the first-run theme picker and the
+# folder-trust prompt on each run; the token handles the login.) Copy only what is wanted.
 HOME_COPIED=()
 while IFS= read -r _cf; do
   [ -n "$_cf" ] || continue

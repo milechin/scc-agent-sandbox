@@ -13,7 +13,6 @@ lib/sandbox.sh  lib/gate.sh     the sandbox argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
 run-agent.sh  verify-sandbox.sh   wrappers for that workload, kept so old invocations work
-tools/claude-home.sh         Claude Code helper, outside both layers
 ```
 
 Agent-agnostic — the agent is just a command string — so this directory can be pointed at
@@ -150,9 +149,10 @@ scc-sandbox run --config my.conf --workdir ~/myproj/code                       #
 scc-sandbox run --config my.conf --workdir ~/myproj/code --cmd 'claude -p "…"' # scripted
 ```
 
-That is enough for `claude -p`. The **interactive TUI** also wants the setup state described
-below (`HOME_COPIES` in the config, a seed from `tools/claude-home.sh`); whether the token
-alone gets past its login screen has not been tested.
+That is enough for both `claude -p` and the interactive TUI: the token logs you in. The
+sandbox's home is **clean on purpose** — none of your local Claude settings are carried in — so
+the TUI shows its first-run setup (the theme picker, and the folder-trust prompt the first time
+it sees a directory) on each run. To bring your own settings in, see `HOME_COPIES` below.
 
 **With flags and environment only** (no config), the same three needs are met like this:
 
@@ -160,11 +160,7 @@ alone gets past its login screen has not been tested.
 S=/projectnb/<your-project>/scc-agent-sandbox            # the clone
 cd /projectnb/<your-project>/my-agent                    # ./.claude/skills is picked up
 
-# once: a minimal ~/.claude.json marking setup done and this run's dirs trusted
-"$S/tools/claude-home.sh" ./claude-seed.json "$HOME" "$PWD/work"
-
 export SANDBOX_AGENT_DIR=$HOME/.local                    # the binary; its bin/ goes on PATH
-export SANDBOX_HOME_COPIES="$PWD/claude-seed.json:.claude.json"
 export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
 export SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN          # the NAME is passed in; see below
 
@@ -174,13 +170,12 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
     --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
 ```
 
-Which of those three lines you need depends on the job:
+What the lines do:
 
 | line | job | needed when |
 |---|---|---|
 | `SANDBOX_AGENT_DIR` | puts the binary in the sandbox | always, in some form (`AGENT_BIN` in a config) |
 | `SANDBOX_PASS_ENV` + the token | the credential, passed by name | always (`TOKEN_FILE` in a config) |
-| `SANDBOX_HOME_COPIES` | copies in the setup seed | only for the interactive TUI; `claude -p` skips onboarding |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
@@ -202,30 +197,24 @@ the command is an absolute path. A version upgrade changes the symlink target, s
 resolve it at launch as above rather than hard-coding it. See
 [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for the token.
 
-The private `$HOME` starts empty, so Claude Code re-runs first-time setup on every
-run: the theme picker, then the login prompt, then the folder-trust dialog. All three
-are state in `~/.claude.json`, which is what `SANDBOX_HOME_COPIES` supplies; the token
-(measured) satisfies the login itself. `claude -p` skips all three, so a scripted run can
-work without the seed. The seed is *copied*, not bound, because Claude rewrites it
-constantly.
+The private `$HOME` starts empty, so Claude Code re-runs first-time setup on every run: the
+theme picker, and the folder-trust prompt. The token (measured) satisfies the login itself, and
+`claude -p` skips the setup screens. This is deliberate: the sandbox does not inherit your local
+settings, so a run is not contaminated by them.
 
-`tools/claude-home.sh` writes a seed holding four onboarding keys and the trust flags
-for the directories you name — rather than your real `~/.claude.json`, which is large
-and personal (78 KB and 17 project paths on the machine this was written for) and has
-no business in a run directory. Name the workspace with `--work` so you can trust it
-in advance; otherwise it is stamped per run and Claude asks once when you `cd` there.
+**Bringing your own settings in (optional).** `SANDBOX_HOME_COPIES` (`HOME_COPIES` in a config)
+copies a file you name into the sandbox's home, e.g.
+`HOME_COPIES=( "$HOME/.claude/settings.json:.claude/settings.json" )`. Copy a file, never bind
+it: Claude rewrites its own state constantly (`~/.claude.json` grew to 42 KB in one short run),
+so a read-write bind would push all of that into your real config, and its atomic save would
+fail against a mount point anyway. Copying `~/.claude.json` itself would also bring over your
+whole project history, which is the contamination this avoids.
 
-Copied, not bound, because Claude rewrites this file constantly — measured at 42 KB by
-the end of one short run. A read-write bind would push all of that into your real
-config, and its atomic save would fail against a mount point anyway.
-
-Verified with Claude Code 2.1.267 on the pilot image, with the credential bound and the
-seed copied: both `claude -p` and the interactive TUI start authenticated, with no prompt.
-The environment-token route (`SANDBOX_PASS_ENV`) was measured with `claude -p` on 2.1.348;
-the TUI with it has not been tried.
+Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
+sandbox from the environment token alone.
 `SINGULARITYENV_ANTHROPIC_API_KEY` replaces the credential line if you use an API key.
 
-For another agent, the same three settings apply with different values;
+For another agent, the same two settings apply with different values;
 `SANDBOX_AUTOBIND_DIRS` changes the instruction directory name.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
@@ -324,7 +313,7 @@ Environment, all optional:
 | `SANDBOX_RO_DIRS` | the site directories to mount read-only; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`); `@scc` is the SCC's standard list. Every entry gets its `:ro` bind, nested mounts included. **Unset or empty means none**: only the image, workspace and private home are mounted. `--ro-dir` and the config's `RO_DIRS` fill it |
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
-| `SANDBOX_HOME_COPIES` | same syntax, but **copied** — for config the agent rewrites, such as `.claude.json` |
+| `SANDBOX_HOME_COPIES` | files **copied** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME` — settings you choose to bring in. Empty by default: the home is clean |
 | `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
 | `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [below](#sandbox_pass_env-a-credential-by-environment) |
 | `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
@@ -455,7 +444,7 @@ documentation:
 
 Measured on the pilot image: with only `CLAUDE_CODE_OAUTH_TOKEN` passed this way and
 no credential file bound, both `claude -p` and the interactive TUI log in inside the
-sandbox (the TUI still shows its setup screens without the `SANDBOX_HOME_COPIES` seed).
+sandbox (the TUI shows its first-run setup screens, since the home is clean).
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
 `~/.config/claude/claude-oauth-token`, read into the environment only at launch. The

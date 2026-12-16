@@ -155,14 +155,13 @@ fork loop. The default is *current threads + headroom*, not a constant: RLIMIT_N
 counts every task of the real user on the node, threads included, so a fixed number can
 break the launch itself.
 
-`SANDBOX_HOME_COPIES` is the copy counterpart, for config the agent **rewrites**. The
-split is load-bearing and was found the hard way: interactive Claude Code showed
-setup screens even with a credential, because onboarding and folder-trust
-state live in `~/.claude.json` — and `claude -p` skips
-both, so scripted runs looked fine. That file must be copied, not bound: it grew from
-1.3 KB to 42 KB during one short run, all of which a read-write bind would have
-written into the real config. `tools/claude-home.sh` builds a minimal seed and is
-deliberately outside the agent-agnostic core.
+`SANDBOX_HOME_COPIES` copies chosen files into the private home, **empty by default**. The home
+is kept clean on purpose: no local settings leak in unless the user lists them. It is copy, not
+bind, because the agent rewrites its state (`~/.claude.json` grew from 1.3 KB to 42 KB in one short
+run, which a read-write bind would have written into the real config). The Claude seed builder
+(`tools/claude-home.sh`) was **removed**: the token logs in, and the only thing the seed bought was
+skipping the theme picker and trust prompt, at the cost of copying part of the real
+`~/.claude.json` and maintaining a helper. Do not re-add it without a new reason.
 
 `$OUT` defaults to `$PWD/sandbox_files/<case>-<stamp>/`, not the clone: the harness is a
 mechanism, not a data store. The gate still verifies with `$OUT` under the harness
@@ -264,9 +263,8 @@ These came out of building it, usually the hard way.
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
 6. **Interactive login with `SANDBOX_PASS_ENV` works** (the maintainer ran the TUI with a real
-   token and no credential file bound). The TUI still shows its setup screens (theme, trust)
-   without the `SANDBOX_HOME_COPIES` seed; whether the seed alone, with the token, skips all of
-   them was not re-measured.
+   token, no credential file and no seed). It shows the theme picker on each run, because the home
+   is clean by design.
 
 7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
    Interactive mode (`scc-sandbox run --config` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
