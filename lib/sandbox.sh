@@ -162,8 +162,16 @@ build_sandbox_args() {
     "SINGULARITYENV_USER=${USER:-$(id -un)}"
   )
   [ -n "${NSLOTS:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_NSLOTS=$NSLOTS" )
-  # $TMPDIR is only meaningful inside when the host's is bound (SANDBOX_HOST_TMPDIR, section 5).
-  [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && [ -n "${TMPDIR:-}" ] && SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" )
+  # $TMPDIR inside is the host's only when that is bound (SANDBOX_HOST_TMPDIR, section 5);
+  # otherwise it is the private /tmp. It must be set either way: the SCC's /usr/local/etc/profile
+  # (visible with --ro-dir @scc) does `export TMPDIR=/scratch` when it is empty, and /scratch
+  # is not mounted, so Claude Code died with "EROFS: read-only file system, mkdir '/scratch'".
+  # The same file does it for $TMP, so both are set.
+  if [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && [ -n "${TMPDIR:-}" ]; then
+    SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=$TMPDIR" "SINGULARITYENV_TMP=$TMPDIR" )
+  else
+    SANDBOX_ENV+=( "SINGULARITYENV_TMPDIR=/tmp" "SINGULARITYENV_TMP=/tmp" )
+  fi
   # NON-SECRET values only: these sit on the `env` command line, so every user on the node
   # can read them through `ps` and they are written to argv.txt. A credential goes through
   # SANDBOX_PASS_ENV below, which exports it instead. Names are validated by the caller.
