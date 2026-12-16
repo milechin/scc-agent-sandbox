@@ -1,0 +1,19 @@
+#!/bin/bash
+# scc-claude — start Claude Code inside the sandbox.
+#
+#   scc-claude --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
+#   scc-claude --config ~/proj/scc-sandbox.conf --workdir ~/proj/code -- -p "summarise this repo"
+#
+# Everything about Claude lives HERE; the sandbox config (scc-sandbox.conf) is only about the
+# sandbox. Edit the four settings below, or copy this file for a different setup. Create the token
+# once with `claude setup-token` and keep it in a mode-600 file (docs/claude-code.md).
+
+AGENT_NAME=claude
+AGENT_EXECUTABLE=$HOME/.local/bin/claude             # where Claude Code installs itself
+AGENT_ARGS=( )                                       # arguments it always starts with, e.g. ( --model sonnet )
+TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
+TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN                    # the variable Claude Code reads it from
+AGENT_AUTOBIND=( .claude )                           # skills/agents found in the start directory
+
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/lib.sh"
+scc_agent_launch "$@"

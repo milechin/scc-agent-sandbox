@@ -33,13 +33,22 @@ it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is s
 credentials. `--workdir` is the writable workspace *and* the cwd (`--work` + `--cwd`). The
 config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables (an
 **internal** channel to `lib/` and to the child gate; see below):
-agent executable bind (`AGENT_EXECUTABLE`: `readlink -f`, bound at the same path under the private
-`$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential (`TOKEN_FILE`
-read into its own environment and passed by name, never a flag; `verify` does not read it),
-masks, binds, `RO_DIRS`. `run` then hands the gate those *resolved* settings, not the raw
+masks, binds, `RO_DIRS`, `PASS_ENV` names. `run` then hands the gate those *resolved* settings, not the raw
 flags — forwarding the raw flags would source the config a second time and could disagree
 with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
 with `readlink -f`, so a symlink works (it used to be the documented failure).
+
+**The core knows no agent; launchers do.** `AGENT_EXECUTABLE`, `AGENT_ARGS`, `TOKEN_FILE` and
+`TOKEN_ENV` used to be config keys; the maintainer moved them out so the sandbox config is only
+about the sandbox (they now die with a pointer). `agents/lib.sh` (sourced) defines
+`scc_agent_launch`, and `agents/scc-<agent>` is a few settings lines plus a call to it. A launcher
+only builds *flags* for `scc-sandbox run` — `--ro-bind` + `--setenv PREPEND_PATH` for an
+executable under `$HOME` (`readlink -f`, bound at the same path), `--pass-env` for the token
+(read from `TOKEN_FILE` into the launcher's own environment, never a flag), `--autobind`, and
+`--shell --cmd` for a live agent — so it never composes an argv and "verified is what runs"
+holds. Arguments after `--` go to the agent. To add an agent, copy `agents/TEMPLATE`. Never run
+`agents/scc-claude` while testing: it reads the real token file; test with a scratch wrapper that
+sets the variables to a dummy token and sources `agents/lib.sh`.
 
 **The environment is not an interface.** The config is the main way to set things and flags are for
 one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`, `AUTOBIND_DIRS`,
@@ -144,7 +153,7 @@ Two consequences that are easy to break:
   and live outside the harness tree.
 
 Section 6 also **auto-discovers** an agent's instruction directory in the launch
-directory (`AUTOBIND_DIRS`, default `.claude`) and binds each populated
+directory (`--autobind` / `AUTOBIND_DIRS`, default none; `scc-claude` asks for `.claude`) and binds each populated
 subdirectory under the private `$HOME`. Subdirectories only: binding the config parent
 read-only would stop the agent writing its own state, which is the transcript you were
 trying to collect. Keeping the mechanism generic and the agent name in a default value
@@ -157,7 +166,7 @@ route was measured to log in (`claude -p` and the interactive TUI, no credential
 no remaining use, so it was removed rather than kept as a hole. Do not re-add a bind of a real-home
 file without a new reason.
 
-`PASS_ENV` / `TOKEN_FILE` is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
+`PASS_ENV` / `--pass-env` (a launcher's `TOKEN_FILE` feeds it) is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
 `-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
 a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
 `ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
@@ -276,12 +285,12 @@ These came out of building it, usually the hard way.
    `RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
-6. **Interactive login with `TOKEN_FILE` / `PASS_ENV` works** (the maintainer ran the TUI with a real
+6. **Interactive login with a launcher token / `PASS_ENV` works** (the maintainer ran the TUI with a real
    token, no credential file and no seed). It shows the theme picker on each run, because the home
    is clean by design.
 
 7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
-   Interactive mode (`scc-sandbox run --config` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
+   Interactive mode (`scc-claude --config`, a real TTY and the TUI) and a launcher
    against the real credential need the user to run them; the token file is never read by the
    assistant. Known quirk when testing from `/scratch` with `--host-tmpdir`: `$TMPDIR` is bound read-write, so a
    write beside the workdir succeeds there. That is the scratch bind, not the workdir.
@@ -301,7 +310,7 @@ These came out of building it, usually the hard way.
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
   singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
   from its model API, so using it needs a host-side proxy reachable from inside. The
-  network therefore stays open and a credential passed in (`TOKEN_FILE` / `PASS_ENV`) can be exfiltrated; the README states this under Known limits.
+  network therefore stays open and a credential passed in (a launcher token / `PASS_ENV`) can be exfiltrated; the README states this under Known limits.
 - **Ideas from Anthropic's secure-deployment guide that were considered and not built**
   (the page's container recipe is Docker; this is Singularity on a shared node with no
   root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd

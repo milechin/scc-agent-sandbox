@@ -27,16 +27,18 @@ the command on your `PATH`:
 
 ```bash
 git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox   # once
-~/scc-agent-sandbox/install.sh             # symlinks scc-sandbox into ~/bin (or give a DIR)
+~/scc-agent-sandbox/install.sh             # symlinks scc-sandbox and scc-claude into ~/bin (or a DIR)
 cp ~/scc-agent-sandbox/scc-sandbox.conf.example ~/myproj/scc-sandbox.conf    # then edit it
 
-scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code   # the agent, live
-scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code \
-                --cmd "claude -p 'summarise this repo'"                       # scripted
+scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell   # a shell inside
+scc-claude      --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code           # Claude Code inside
+scc-claude      --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code -- -p 'summarise this repo'
 ```
 
-`--workdir` is the project. Everything else lives in the config, a shell file you name with
-`--config`. `scc-sandbox.conf.example` is commented line by line.
+`--workdir` is the project. The sandbox's settings live in the config, a shell file you name
+with `--config`; `scc-sandbox.conf.example` is commented line by line. **Which agent runs** (its
+executable, arguments and token) lives in a separate launcher, one per agent: `scc-claude`
+today ([Agent launchers](#agent-launchers)). The config is only about the sandbox.
 
 ### 1. The default is the most restricted sandbox
 
@@ -51,31 +53,28 @@ It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/loca
 home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
 Before every run the **gate** checks all of this, and `run` refuses to start if it fails.
 
-### 2. Edit the config: three lines are required
+### 2. Edit the config: one line is required
 
-Copy `scc-sandbox.conf.example` and check **three lines**. Everything else in it is commented
+Copy `scc-sandbox.conf.example` and check **one line**. Everything else in it is commented
 out, and optional.
 
 | setting | needed when | what to put |
 |---|---|---|
 | `IMAGE` | always | the Singularity image. The example's `scc-centos7-2023-06-01.simg` works on the SCC as is |
-| `AGENT_EXECUTABLE` | the agent runs inside | the agent's executable (a binary or a script). The example's `$HOME/.local/bin/claude` is where Claude Code installs itself. It is bound in read-only, because the sandbox replaces your real `$HOME` |
-| `TOKEN_FILE` | the agent needs a login | a mode-600 file holding your token. **For Claude Code, create it first:** [one-time `claude setup-token`](docs/claude-code.md#1-create-a-subscription-token-once). Skip it for an agent that needs no credential |
 
 The project directory is the one other required input, and it comes from the command line:
 `--workdir DIR` (or `WORKDIR` in the config).
 
 **Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
 the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
-variables), `RO_BINDS`, `PASS_ENV` and `TOKEN_ENV` (other ways to pass a credential),
-`AGENT_ARGS` (arguments for the agent) and `NAME`.
+variables), `RO_BINDS`, `PASS_ENV` (pass a variable by name), `AUTOBIND_DIRS` and `NAME`.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
   the workdir is not read.
-- **What runs:** with neither `--cmd` nor `--shell`, `run` starts the agent on your terminal;
-  `--shell` gives a bare shell, `--shell --cmd STR` runs STR live, `--cmd STR` alone runs it
-  scripted with output captured, and `verify` runs the gate and nothing else.
+- **What runs:** `scc-sandbox run` needs a mode: `--shell` gives a shell, `--shell --cmd STR`
+  runs STR live, `--cmd STR` alone runs it scripted with output captured, and `verify` runs the
+  gate and nothing else. To start an agent, use its [launcher](#agent-launchers).
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
   that lies inside the workdir it is **masked** from the agent, or the second run could read
   the first run's transcript; `run.meta` says so.
@@ -163,19 +162,34 @@ A shell banner names the paths:
 Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
 software-install agent, use the workload: `workloads/software-test/README.md`.
 
-### Run Claude Code in the sandbox
+### Agent launchers
 
-Three steps, all in [docs/claude-code.md](docs/claude-code.md):
+A launcher is a short script in `agents/`, one per agent, holding what is specific to that
+agent: its **executable**, its **arguments**, its **token** and the instruction directory it
+looks for. It turns those into flags for `scc-sandbox run` (it never builds the sandbox itself,
+so the gate still checks exactly what runs), and passes everything else through:
+
+```bash
+scc-claude --config my.conf --workdir ~/myproj/code                   # Claude Code, live
+scc-claude --config my.conf --workdir ~/myproj/code -- -p 'hello'     # after --, arguments for the agent
+scc-claude --config my.conf --workdir ~/myproj/code --cmd "claude -p hi"   # your own command, captured
+```
+
+`scc-claude` is the one shipped. Its settings are the first lines of the file, so edit them
+there (or copy it): `AGENT_EXECUTABLE`, `AGENT_ARGS`, `TOKEN_FILE`, `TOKEN_ENV`,
+`AGENT_AUTOBIND`. For another agent (Gemini, …) copy `agents/TEMPLATE` to `agents/scc-<agent>`
+and fill it in; `install.sh` links every `agents/scc-*` onto your `PATH`.
+
+**Claude Code**, three steps, all in [docs/claude-code.md](docs/claude-code.md):
 
 1. Create a subscription token once: `claude setup-token`, stored in a mode-600 file
    (`~/.config/claude/claude-oauth-token`), never exported from `~/.bashrc`.
-2. In the config: `AGENT_EXECUTABLE=$HOME/.local/bin/claude` and `TOKEN_FILE=…` (see
-   `scc-sandbox.conf.example`).
-3. `scc-sandbox run --config my.conf --workdir ~/myproj/code`.
+2. Check the paths at the top of `agents/scc-claude`.
+3. `scc-claude --config my.conf --workdir ~/myproj/code`.
 
 That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
-purpose, so the TUI shows its first-run setup screens on each run. Without a config, the same
-is done with flags (`--ro-bind`, `--pass-env`); the page shows how.
+purpose, so the TUI shows its first-run setup screens on each run. Without a launcher, the same
+is done with flags (`--ro-bind`, `--pass-env`, `--autobind`); the page shows how.
 
 ### Where to clone it, and where to run it from
 
@@ -245,22 +259,19 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `IMAGE` | `--image FILE` | the Singularity image |
 | `WORKDIR` | `--workdir DIR` | the project: the writable workspace and where the agent starts (`--work DIR --cwd DIR`) |
 | `NAME` | `--name NAME` | label used in the default run-directory name |
-| `AGENT_EXECUTABLE` | `--cmd STR` | the agent: bound in read-only, put on the sandbox's `PATH`, and what `run` starts when you give neither `--cmd` nor `--shell`. No default |
-| `AGENT_ARGS` | — | arguments added when `run` starts `AGENT_EXECUTABLE`, e.g. `AGENT_ARGS=( --model sonnet )` |
-| `TOKEN_FILE`, `TOKEN_ENV` | — | a mode-600 file read into the launcher's environment at launch and passed in by name, as `TOKEN_ENV` (default `CLAUDE_CODE_OAUTH_TOKEN`) |
 | `PASS_ENV` | `--pass-env NAME` | variables already in your environment to pass in, by name |
 | `LMOD=1` | `--lmod` | the `module` command: `/usr/local` and `/share`, read-only |
 | `RO_DIRS` | `--ro-dir PATH` | site directories to mount read-only, nested mounts included; `@scc` is the SCC's standard list |
 | `RO_BINDS` | `--ro-bind SRC:DST` | an extra read-only bind |
 | `HOST_TMPDIR=1` | `--host-tmpdir` | also bind the node's `$TMPDIR` read-write (never the host's `/tmp`; refused if `$TMPDIR` is `/tmp`) |
 | `MASKS` | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it, applied last. An absent path is skipped and reported; a path that *is* a mounted drive is a gate failure (see [How it works](docs/how-it-works.md)) |
-| `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `TOKEN_FILE` / `PASS_ENV` |
+| `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `PASS_ENV` / `--pass-env` |
 | `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see section 3 |
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
-| `AUTOBIND_DIRS` | — | instruction directory names to look for in the launch directory; default `( .claude )`, `( )` disables |
+| `AUTOBIND_DIRS` | `--autobind NAME` | instruction directory names (like `.claude`) to look for in the start directory and mount under the private `$HOME`. Default none; `scc-claude` adds `.claude` |
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
-| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | `run`: a bare shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
+| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | `run`, one is required: a shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
 | — | `--out DIR`, `--work DIR`, `--cwd DIR` | `run`: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
 | — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |
 
@@ -291,11 +302,11 @@ nothing to sit on and is skipped.
 
 - **An agent's own prior runs** are an answer key: its `sandbox_files/` is masked for you when
   the run directory lies inside `--workdir`, and any other path of that kind goes in `MASKS`.
-- **Instructions are found automatically:** run from a directory with a `.claude/` and each
-  populated subdirectory (`skills`, `agents`, …) is mounted read-only under the private
-  `$HOME`. `AUTOBIND_DIRS` renames or disables it.
-- **A credential** goes in by name (`TOKEN_FILE` or `PASS_ENV`); the value is never on a command
-  line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
+- **Instructions are found automatically, when an agent asks:** `scc-claude` asks for `.claude`,
+  so a project's `.claude/` has each populated subdirectory (`skills`, `agents`, …) mounted
+  read-only under the private `$HOME`. `AUTOBIND_DIRS` / `--autobind` name others.
+- **A credential** goes in by name (a launcher's `TOKEN_FILE`, or `PASS_ENV`); the value is never
+  on a command line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 
 Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/agent-settings.md).
 

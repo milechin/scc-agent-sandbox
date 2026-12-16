@@ -52,7 +52,7 @@ the matching place under the private `$HOME`:
 ./.claude/agents  ->  $HOME/.claude/agents   (read-only)
 ```
 
-So `cd <agent repo>; scc-sandbox run --config my.conf` needs nothing extra: the agent
+So `cd <agent repo>; scc-claude --config my.conf` needs nothing extra: the agent
 finds its instructions at user scope from any working directory. The banner lists what
 was picked up, and `run.meta` records it as `autobound=`.
 
@@ -64,15 +64,17 @@ as `settings.json` or `CLAUDE.md` are skipped too: they are project-scope, and b
 them at user scope changes their meaning. **Empty subdirectories** are skipped, as the
 bind would provide nothing.
 
-Set `AUTOBIND_DIRS` in the config to another name for a non-Claude agent (`AUTOBIND_DIRS=( .myagent )`),
-or to `( )` to switch the mechanism off.
+The core mounts nothing by default. An agent launcher asks for its directory (`scc-claude` sets
+`AGENT_AUTOBIND=( .claude )`, which becomes `--autobind .claude`); `AUTOBIND_DIRS` in the sandbox
+config or `--autobind NAME` add more, e.g. `--autobind .myagent` for another agent.
 
 ## Passing a credential by name
 
 ```bash
-# scc-sandbox.conf: the token lives in a mode-600 file, read at launch and passed in by name
-TOKEN_FILE=$HOME/.config/claude/claude-oauth-token     # (TOKEN_ENV defaults to CLAUDE_CODE_OAUTH_TOKEN)
-# or a variable already in your shell:
+# agents/scc-claude: the token lives in a mode-600 file, read at launch and passed in by name
+TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
+TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN
+# scc-sandbox.conf: or a variable already in your shell:
 #PASS_ENV=( ANTHROPIC_API_KEY )
 ```
 

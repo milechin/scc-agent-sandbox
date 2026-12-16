@@ -347,7 +347,7 @@ build_sandbox_args() {
   # SANDBOX_AUTOBIND_FROM overrides the source directory when it is not the cwd.
   SANDBOX_AUTOBOUND=()
   local ab_from=${SANDBOX_AUTOBIND_FROM:-$PWD} ab_name ab_sub
-  for ab_name in ${SANDBOX_AUTOBIND_DIRS-.claude}; do
+  for ab_name in ${SANDBOX_AUTOBIND_DIRS-}; do
     [ -d "$ab_from/$ab_name" ] || continue
     for ab_sub in "$ab_from/$ab_name"/*/; do
       [ -d "$ab_sub" ] || continue          # no match: the glob came back literal

@@ -4,25 +4,17 @@
 # configs you did not write. Every setting is optional. Relative paths in THIS file are
 # relative to this file's directory ($CONFIG_DIR is available if you want it explicitly).
 #
-#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
+#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --shell
+#   scc-claude      --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
 
 # The Singularity image (or give --image for one run).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 
-# The agent. AGENT_EXECUTABLE is bound into the sandbox read-only (the sandbox replaces your real $HOME,
-# so ~/.local/bin/claude is not otherwise there) and its directory goes on the sandbox's PATH.
-# `run` with neither --cmd nor --shell starts AGENT_EXECUTABLE followed by AGENT_ARGS. Without
-# an AGENT_EXECUTABLE, `run` needs --shell or --cmd.
-AGENT_EXECUTABLE=$HOME/.local/bin/claude
-#AGENT_ARGS=( --model sonnet )
-
-# The credential, by NAME or by FILE — never a value written here.
-#   TOKEN_FILE: a mode-600 file holding a `claude setup-token` token. It is read by the
-#   launcher into its own environment and passed in by name; it appears in no argv, no
-#   `ps`, no run.meta. TOKEN_ENV is the variable it becomes inside (default below).
-TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
-#TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN
-#   PASS_ENV: variables already in your environment to let through, by name.
+# This file is only about the SANDBOX. Which agent runs, its arguments and its token live in the
+# agent's launcher (agents/scc-claude), which takes this file as --config.
+#
+# A credential variable that must reach the agent, by NAME (the value stays in your environment;
+# the launchers do this for you from a token file):
 #PASS_ENV=( ANTHROPIC_API_KEY )
 
 # SITE DIRECTORIES. By default the sandbox mounts ONLY the image, your --workdir (writable),
@@ -74,7 +66,7 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #MAX_PROCS=4096
 
 # Instruction directories to look for in the directory you start from and mount read-only under
-# the sandbox's home. Default ( .claude ); ( ) switches it off.
+# the sandbox's home. Default none. (The agent launchers add their own, e.g. scc-claude adds .claude.)
 #AUTOBIND_DIRS=( .claude )
 
 # Show Singularity's own INFO/WARNING output, for diagnosing a failed start.
