@@ -38,7 +38,10 @@ and never composes an argv, like a workload. `install.sh` symlinks it onto `PATH
 resolves its location with `readlink -f` so a symlink works (this used to be the documented
 failure). If the run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the
 workdir it is added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript.
-The core grew `--cwd` (run only; `SANDBOX_START_DIR` → `singularity --pwd`, deliberately not
+By default it mounts **no site directories**: it exports `SANDBOX_RO_DIRS` set-but-empty (the
+core now treats set-but-empty as "none" and unset as the default list), and the config's `RO_DIRS`
+opts each one in, read-only. `scc-sandbox` itself keeps the full default list, which the
+software-test workload relies on. The core grew `--cwd` (run only; `SANDBOX_START_DIR` → `singularity --pwd`, deliberately not
 applied to the gate, whose workspace differs) and `--shell --cmd STR` (a live, uncaptured
 command, which is how an interactive agent starts).
 

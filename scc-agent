@@ -6,7 +6,7 @@
 #   scc-agent --config FILE --workdir DIR --shell         # a bare shell in DIR, no agent
 #   scc-agent --config FILE --workdir DIR --verify        # prove the jail, run nothing
 #
-#   --config FILE   settings for this project (a shell file, see examples/scc-agent.conf).
+#   --config FILE   settings for this project (a shell file, see scc-agent.conf.example).
 #                   ALWAYS NAMED, never discovered: it is sourced, so it is code, and one
 #                   found in a project directory would run with your credentials.
 #   --workdir DIR   the project. Becomes the ONE WRITABLE PATH and the agent's cwd.
@@ -67,7 +67,7 @@ done
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
 IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_FILES=(); HOME_COPIES=()
+PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_FILES=(); HOME_COPIES=(); RO_DIRS=()
 CONFIG_DIR="$PWD"
 if [ -n "$F_CONFIG" ]; then
   [ -f "$F_CONFIG" ] || die "no such config file: $F_CONFIG"
@@ -137,6 +137,16 @@ if [ -n "$TOKEN_FILE" ]; then
 fi
 [ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
 
+# What is mounted besides the image, the workdir and the private home. NOTHING by default:
+# the site's shared filesystems (/share, /project*, /usr/local ...) are opt-in through
+# RO_DIRS in the config, each bound read-only with its nested mounts. An exported
+# SANDBOX_RO_DIRS in your own environment is honoured when the config lists none.
+if [ "${#RO_DIRS[@]}" -gt 0 ]; then
+  _l=(); for _x in "${RO_DIRS[@]}"; do [ -n "$_x" ] && _l+=( "$(abs "$_x" "$CONFIG_DIR")" ); done
+  export SANDBOX_RO_DIRS="$(join_nl "${_l[@]}")"
+elif [ "${SANDBOX_RO_DIRS+set}" != set ]; then
+  export SANDBOX_RO_DIRS=""
+fi
 [ "${#RO_BINDS[@]}" -gt 0 ]     && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
 if [ "${#HOME_FILES[@]}" -gt 0 ]; then
   _l=(); for _x in "${HOME_FILES[@]}";  do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done

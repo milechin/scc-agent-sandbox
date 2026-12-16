@@ -59,7 +59,9 @@ _SANDBOX_RO_DIRS_DEFAULT=(
 sandbox_site_dirs() {
   SANDBOX_SITE_DIRS=()
   local line
-  if [ -n "${SANDBOX_RO_DIRS:-}" ]; then
+  # SET-BUT-EMPTY means "no site directories at all" (scc-agent's default: only the image,
+  # the workspace and the private home). Unset means the default list.
+  if [ "${SANDBOX_RO_DIRS+set}" = set ]; then
     while IFS= read -r line; do
       [ -n "$line" ] && SANDBOX_SITE_DIRS+=( "${line%/}" )
     done <<< "$SANDBOX_RO_DIRS"

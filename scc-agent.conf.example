@@ -25,6 +25,24 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 #   PASS_ENV: variables already in your environment to let through, by name.
 #PASS_ENV=( ANTHROPIC_API_KEY )
 
+# SITE DIRECTORIES. By default the jail mounts ONLY the image, your --workdir (writable),
+# your private home and $TMPDIR. None of the SCC's shared filesystems are there until you
+# list them: uncomment what this project actually needs. Each is bound READ-ONLY, nested
+# mounts included, so the agent can read them and never write them. Listing one here also
+# makes everything under it readable, so keep the list as short as the task allows. This
+# is the SCC's standard list, for reference:
+#RO_DIRS=(
+#  /share                       # software trees, modules, container images
+#  /project  /projectnb  /projectnb2
+#  /rproject /rprojectnb /rprojectnb2
+#  /restricted                  # restricted projects (nested mounts bound read-only too)
+#  /net  /ad
+#  /usr/local                   # replaces the IMAGE's /usr/local with the host's
+#  /usr1 /usr2 /usr3 /usr4      # all users' home areas; your own home is mounted anyway
+#)
+# Not listed on purpose: /var/spool/sge. It is the batch system's spool, and a job
+# submitted from inside runs on the host outside every mask, so the jail leaves it out.
+
 # Hide paths from the agent (their contents; an empty directory is bound over them).
 #MASKS=( /projectnb/myproj/answer-key )
 

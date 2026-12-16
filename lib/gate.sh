@@ -209,7 +209,11 @@ sandbox_verify() {
     gate_check "$SITE0 exists inside"            yes      "$(g siteseen)"
     gate_check "$SITE0 is read-only"             ro       "$(g site)"
   else
-    printf '  note  %-46s %s\n' "site dirs" "none of the site bind list exists on this host"
+    if [ "${#SANDBOX_SITE_DIRS[@]}" -eq 0 ]; then
+      printf '  note  %-46s %s\n' "site dirs" "none requested — only the image, workspace and private home are mounted"
+    else
+      printf '  note  %-46s %s\n' "site dirs" "none of the site bind list exists on this host"
+    fi
   fi
   if [ "${#SANDBOX_RO_NESTED[@]}" -gt 0 ]; then
     gate_check "nested mounts read-only (${#SANDBOX_RO_NESTED[@]}: $(basename "${SANDBOX_RO_NESTED[0]}")…)" 0 "$(g nested)"
