@@ -31,7 +31,7 @@ inside `$PWD/sandbox_files` would be masked along with the rest and the workspac
 back read-only. That fails loudly — the gate's "workspace is writable" check flips to
 `ro` and the run refuses to start — but the fix is to put `--out` elsewhere, as above.
 
-Why this belongs in the launcher's config and not in a workload: a workload describes its *task*
+Why this belongs in the sandbox config and not in a workload: a workload describes its *task*
 (for software-test, a package) and has to stay reusable against anyone's agent, so one
 particular checkout's path does not belong in it. A workload's `--mask` (and `BLIND_PATHS` in a
 software-test case) is for answer surfaces belonging to the **task**; the `MASKS` in your config
@@ -52,7 +52,7 @@ the matching place under the private `$HOME`:
 ./.claude/agents  ->  $HOME/.claude/agents   (read-only)
 ```
 
-So `cd <agent repo>; scc-claude --config my.conf` needs nothing extra: the agent
+So `cd <agent repo>; scc-sandbox run --config my.conf --agent claude` needs nothing extra: the agent
 finds its instructions at user scope from any working directory. The banner lists what
 was picked up, and `run.meta` records it as `autobound=`.
 
@@ -64,14 +64,14 @@ as `settings.json` or `CLAUDE.md` are skipped too: they are project-scope, and b
 them at user scope changes their meaning. **Empty subdirectories** are skipped, as the
 bind would provide nothing.
 
-The core mounts nothing by default. An agent launcher asks for its directory (`scc-claude` sets
+The core mounts nothing by default. An agent's settings file asks for its directory (`agents/claude.sh` sets
 `AGENT_AUTOBIND=( .claude )`, which becomes `--autobind .claude`); `AUTOBIND_DIRS` in the sandbox
 config or `--autobind NAME` add more, e.g. `--autobind .myagent` for another agent.
 
 ## Passing a credential by name
 
 ```bash
-# agents/scc-claude: the token lives in a mode-600 file, read at launch and passed in by name
+# agents/claude.sh: the token lives in a mode-600 file, read at launch and passed in by name
 TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 TOKEN_ENV=CLAUDE_CODE_OAUTH_TOKEN
 # or, for a one-off, a variable already in your shell: scc-sandbox run … --pass-env ANTHROPIC_API_KEY
@@ -109,7 +109,7 @@ no credential file bound, both `claude -p` and the interactive TUI log in inside
 sandbox (the TUI shows its first-run setup screens, since the home is clean).
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
-`~/.config/claude/claude-oauth-token`, read into the launcher's environment only at launch. The
+`~/.config/claude/claude-oauth-token`, read into the launcher's environment only at launch (by `--agent`). The
 sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
 read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.

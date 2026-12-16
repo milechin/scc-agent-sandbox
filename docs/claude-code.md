@@ -27,15 +27,15 @@ chmod 600 ~/.config/claude/claude-oauth-token
 
 Do **not** `export` it from `~/.bashrc`: the variable outranks your saved `/login`, so it would
 change your ordinary Claude sessions. The sandbox replaces `$HOME`, so the agent cannot see this
-file; the `scc-claude` launcher (below) reads it only at launch. The token is a credential the agent holds
+file; `--agent claude` (below) reads it only at launch. The token is a credential the agent holds
 while it runs and the network is open, so see
 [passing a credential](agent-settings.md#passing-a-credential-by-name) for what that does and
 does not protect.
 
 ### 2. Run it
 
-**With the launcher, the executable and credential are two lines** at the top of
-`agents/scc-claude`, and nothing needs exporting:
+**With `--agent claude`, the executable and credential are two lines** at the top of
+`agents/claude.sh`, and nothing needs exporting:
 
 ```bash
 AGENT_EXECUTABLE=$HOME/.local/bin/claude             # bound in, put on PATH, and what it starts
@@ -46,9 +46,9 @@ AGENT_AUTOBIND=( .claude )                           # the project's skills/agen
 ```
 
 ```bash
-scc-claude --config my.conf --workdir ~/myproj/code                     # interactive
-scc-claude --config my.conf --workdir ~/myproj/code -- -p "…"           # arguments for claude
-scc-claude --config my.conf --workdir ~/myproj/code --cmd 'claude -p "…"'   # scripted, captured
+scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude                    # interactive
+scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude -- -p "…"          # arguments for claude
+scc-sandbox run --config my.conf --workdir ~/myproj/code --agent claude --cmd 'claude -p "…"'   # scripted, captured
 ```
 
 `my.conf` is the [sandbox config](../scc-sandbox.conf.example): image, mounts, masks. It knows
@@ -78,7 +78,7 @@ scc-sandbox run --image "$IMG" --workdir "$PWD" \
 `--pass-env` passes the variable by *name*: the value is never on a command line. What each
 piece does:
 
-| flag | launcher setting | job |
+| flag | `agents/claude.sh` setting | job |
 |---|---|---|
 | `--ro-bind` + `--setenv PREPEND_PATH` | `AGENT_EXECUTABLE` | puts the binary in the sandbox and on its `PATH` |
 | `--pass-env` | `TOKEN_FILE` + `TOKEN_ENV` | the credential, passed by name |
@@ -86,7 +86,7 @@ piece does:
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The sandbox replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
-The launcher's `AGENT_EXECUTABLE` does this for you. Claude Code's installer leaves `~/.local/bin/claude` as a
+`--agent` does this for you (from `AGENT_EXECUTABLE`). Claude Code's installer leaves `~/.local/bin/claude` as a
 symlink to a single native binary, so bind the *resolved* file (`readlink -f`); binding the
 symlink itself would leave it dangling inside. A version upgrade changes the symlink target, so
 resolve it at launch as above rather than hard-coding it. Measured with Claude Code 2.1.348:
@@ -100,7 +100,7 @@ settings, so a run is not contaminated by them.
 
 Verified with Claude Code 2.1.348: `claude -p` and the interactive TUI authenticate inside the
 sandbox from the environment token alone.
-For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY` , and empty `TOKEN_FILE` in the launcher.
+For an API key instead, export `ANTHROPIC_API_KEY` and add `--pass-env ANTHROPIC_API_KEY`, and empty `TOKEN_FILE` in your copy of the agent file.
 
 For another agent, copy `agents/TEMPLATE`: the same settings, different values.
 

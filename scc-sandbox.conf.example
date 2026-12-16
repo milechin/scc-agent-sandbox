@@ -5,13 +5,13 @@
 # relative to this file's directory ($CONFIG_DIR is available if you want it explicitly).
 #
 #   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --shell
-#   scc-claude      --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
+#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code --agent claude
 
 # The Singularity image (or give --image for one run).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 
 # This file is only about the SANDBOX. Which agent runs, its arguments and its token live in the
-# agent's launcher (agents/scc-claude), which takes this file as --config.
+# agent's settings file (agents/claude.sh), chosen with --agent.
 #
 # SITE DIRECTORIES. By default the sandbox mounts ONLY the image, your --workdir (writable),
 # and your private home (the host's /tmp is never mounted, and its $TMPDIR only with
