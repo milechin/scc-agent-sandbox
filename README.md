@@ -1,15 +1,14 @@
 # scc-sandbox
 
 A Singularity jail for running experimental or untrusted work on the BU SCC, and the
-**workloads** that use it. The core gives you read-only site directories, a private
+**workloads** that use it. The core gives you read-only site directories on request, a private
 `$HOME`, one writable workspace, masks that hide paths, a private PID namespace, batch
 submission blocked, and a **gate** that proves all of it before anything runs. A workload
 decides what to run and what to hide.
 
 ```
-scc-agent                    the everyday launcher: --config FILE --workdir DIR; install.sh puts it on PATH
-scc-agent.conf.example       a commented project config to copy
-scc-sandbox                  the core CLI: `verify` and `run`
+scc-sandbox                  the command: `verify` and `run`, from flags or a --config FILE
+scc-sandbox.conf.example     a commented project config to copy; install.sh puts the command on PATH
 lib/jail.sh  lib/gate.sh     the jail argv, and the gate that proves it
 workloads/software-test/     test a software-install agent against a package tree with one
                              version hidden — see its README
@@ -22,55 +21,56 @@ anyone's agent.
 
 ---
 
-## Quick start: `scc-agent`
+## Quick start
 
-`scc-agent` is the everyday command: put it on your `PATH` once, then run an agent in any
-project from a config file. Clone once, anywhere on a shared filesystem, and link it:
+Needs a compute node (`$NSLOTS` set). Clone once, anywhere on a shared filesystem, and put
+the command on your `PATH`:
 
 ```bash
 git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox   # once
-~/scc-agent-sandbox/install.sh             # symlinks scc-agent into ~/bin (or give a DIR)
-cp ~/scc-agent-sandbox/scc-agent.conf.example ~/myproj/scc-agent.conf       # then edit it
+~/scc-agent-sandbox/install.sh             # symlinks scc-sandbox into ~/bin (or give a DIR)
+cp ~/scc-agent-sandbox/scc-sandbox.conf.example ~/myproj/scc-sandbox.conf    # then edit it
 
-scc-agent --config ~/myproj/scc-agent.conf --workdir ~/myproj/code           # the agent, live
-scc-agent --config ~/myproj/scc-agent.conf --workdir ~/myproj/code \
-          --cmd "claude -p 'summarise this repo'"                             # scripted
+scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code   # the agent, live
+scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code \
+                --cmd "claude -p 'summarise this repo'"                       # scripted
 ```
 
 `--workdir` is the project: it becomes the **one writable path** and the directory the
-agent starts in, so its project-scope `.claude/` is found there. Everything else —
-image, agent binary, credential, masks, extra binds — lives in the config, a shell file
-sourced by the launcher. `scc-agent.conf.example` is commented line by line.
+agent starts in, so its project-scope `.claude/` is found there. Everything else — image,
+agent binary, credential, masks, extra mounts — lives in the config, a shell file sourced by
+the command. `scc-sandbox.conf.example` is commented line by line. With neither `--cmd` nor
+`--shell`, `run` starts the agent the config names (`AGENT_BIN` / `AGENT_CMD`) on your
+terminal; `--shell` gives a bare shell, `--shell --cmd STR` runs STR live, and `verify`
+runs the gate and nothing else.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
-  in a project directory would run with your credentials. A `.scc-agent.conf` sitting in the
-  workdir is not read.
+  in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
+  the workdir is not read.
+- **Only the essentials are mounted.** The jail has the image, your workdir (writable), your
+  private `$HOME` and `$TMPDIR`. The site's shared filesystems (`/share`, `/project*`,
+  `/restricted`, `/net`, `/usr/local` ...) are **not** there unless the config lists them in
+  `RO_DIRS` (or you pass `--ro-dir`); each is then bound read-only. `@scc` stands for the
+  SCC's whole standard list, which `scc-sandbox.conf.example` shows commented out.
 - **Precedence:** flags, then config, then environment, then defaults. Relative paths in the
   config are relative to the config's directory; on the command line, to where you are.
 - **The agent binary** (`AGENT_BIN`) is bound in read-only and put on the jail's `PATH`,
   because the jail replaces your real `$HOME` (see below for why this matters).
-- **The credential** is `TOKEN_FILE` (a mode-600 file, read into the launcher's own
+- **The credential** is `TOKEN_FILE` (a mode-600 file, read into the command's own
   environment and passed in by name) or `PASS_ENV` (names of variables already set). A
   value is never on a command line. See [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment).
-- **Only the essentials are mounted.** The jail has the image, your workdir (writable),
-  your private `$HOME` and `$TMPDIR`. The site's shared filesystems (`/share`, `/project*`,
-  `/restricted`, `/net`, `/usr/local` ...) are **not** there unless the config lists them in
-  `RO_DIRS`; each is then bound read-only. The commented list in `scc-agent.conf.example` is
-  the SCC's full set. (`scc-sandbox` itself still defaults to the full list.)
 - **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
   that lies inside the workdir it is **masked** from the agent, or the second run could
   read the first run's transcript; `run.meta` says so.
-- `--shell` gives a bare shell instead of the agent; `--shell --cmd STR` runs STR live on
-  your terminal; `--verify` runs the gate and nothing else.
 
-`scc-agent` is a launcher: it turns the config into `scc-sandbox` flags and `SANDBOX_*`
-variables and never composes a jail argv, so what is verified is what runs. The sections
-below are the core underneath it.
+`run` runs the gate itself and **refuses to start** if it fails. The gate is given the same
+resolved settings the run uses, so what is verified is what runs.
 
-## Quick start: `scc-sandbox`, the core
+## Without a config: flags only
 
-Needs a compute node (`$NSLOTS` set). Nothing to build or install beyond what the SCC
-already provides (`bash`, `git`, `singularity`).
+The config is optional. The same command works from flags alone, which is also how a
+workload calls it. Nothing to build or install beyond what the SCC already provides
+(`bash`, `git`, `singularity`).
 
 ```bash
 cd /projectnb/<your-project>          # a shared filesystem — see below
@@ -80,14 +80,13 @@ cd scc-agent-sandbox
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 ./scc-sandbox verify --image "$IMG"                          # prove the jail
 ./scc-sandbox run    --image "$IMG" --shell                  # a shell inside it
-./scc-sandbox run    --image "$IMG" --mask /some/dir --cmd 'ls -A /some/dir'   # prints nothing
+./scc-sandbox run    --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
 ```
 
 Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the
 SCC.
 
-`run` runs the gate itself and **refuses to start** if it fails. A shell banner names the
-paths:
+A shell banner names the paths:
 
 ```
   ── sandbox shell ─────────────────────────────────────────────
@@ -201,7 +200,7 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 quick start does, puts results in `sandbox_files/`, which is `.gitignored`.
 
 **Symlinks are fine.** Every script finds its real location with `readlink -f`, so
-`install.sh` (or your own `ln -s`) can put `scc-agent`, `scc-sandbox` or either wrapper in
+`install.sh` (or your own `ln -s`) can put `scc-sandbox` or either wrapper in
 `~/bin` and the clone can live anywhere. (This used to be the opposite: scripts resolved
 their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
 
@@ -263,7 +262,7 @@ Environment, all optional:
 | `SANDBOX_RO_BINDS` | extra read-only binds, **one `src:dst` per line** |
 | `SANDBOX_VERBOSE=1` | restore Singularity's INFO/WARNING output when diagnosing |
 | `SANDBOX_IMAGE` | the image when `--image` is not given |
-| `SANDBOX_RO_DIRS` | replaces the default site bind list; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`). Every entry still gets its `:ro` bind, nested mounts included. **Set but empty means none**: only the image, workspace and private home (what `scc-agent` does by default); unset means the default list |
+| `SANDBOX_RO_DIRS` | the site directories to mount read-only; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`); `@scc` is the SCC's standard list. Every entry gets its `:ro` bind, nested mounts included. **Unset or empty means none**: only the image, workspace and private home are mounted. `--ro-dir` and the config's `RO_DIRS` fill it |
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
 | `SANDBOX_HOME_FILES` | individual files **bound** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME`; how an agent gets its credential |
@@ -428,7 +427,7 @@ They are then found from any cwd, leaving the writable workspace free to work in
 
 | | |
 |---|---|
-| the site dirs (`/share`, `/project*`, …) | read-only — writes return `EROFS` |
+| the site dirs (`/share`, `/project*`, … — **only those you mount**) | read-only — writes return `EROFS` |
 | filesystems mounted *inside* a site dir | read-only too — each gets its own `:ro` bind (`/restricted/project`, `/restricted/projectnb`) |
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |

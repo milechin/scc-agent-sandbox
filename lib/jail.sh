@@ -41,15 +41,16 @@
 # This file lives in lib/, so the harness root is one level up.
 SANDBOX_SELF_DIR="${SANDBOX_SELF_DIR:-$(dirname "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")")}"
 
-# The site's bind list, from `scc-singularity --scc-preview`. Only ones that exist
-# are bound; the wrapper does the same test.
-#
-# SANDBOX_RO_DIRS in the ENVIRONMENT overrides it: a STRING, one path per line, like
-# SANDBOX_RO_BINDS (bash arrays cannot be exported, so an array set in the caller's
-# shell silently never arrives). That is why the default lives in a differently named
-# array -- the exported name has to stay a string. Overriding is for a different SCC
-# layout or a narrower jail; every entry still gets its :ro bind, nested mounts included.
-_SANDBOX_RO_DIRS_DEFAULT=(
+# SITE DIRECTORIES. The jail mounts NONE by default: only the image, the workspace, the
+# private $HOME and $TMPDIR. What else is visible is opt-in through SANDBOX_RO_DIRS -- a
+# STRING, one path per line, like SANDBOX_RO_BINDS (bash arrays cannot be exported, so an
+# array set in the caller's shell silently never arrives). scc-sandbox fills it from
+# `--ro-dir` and the config's RO_DIRS. Every entry gets its :ro bind, nested mounts
+# included. The special entry `@scc` stands for the SCC's standard list below, taken from
+# `scc-singularity --scc-preview`; entries that do not exist on the host are skipped, as
+# the wrapper does. That array has a different name from the exported variable for the
+# same reason as above.
+_SANDBOX_SCC_DIRS=(
   /share /usr1 /usr2 /usr3 /usr4 /var/spool/sge
   /project /projectnb /projectnb2 /restricted
   /rproject /rprojectnb /rprojectnb2
@@ -59,15 +60,11 @@ _SANDBOX_RO_DIRS_DEFAULT=(
 sandbox_site_dirs() {
   SANDBOX_SITE_DIRS=()
   local line
-  # SET-BUT-EMPTY means "no site directories at all" (scc-agent's default: only the image,
-  # the workspace and the private home). Unset means the default list.
-  if [ "${SANDBOX_RO_DIRS+set}" = set ]; then
-    while IFS= read -r line; do
-      [ -n "$line" ] && SANDBOX_SITE_DIRS+=( "${line%/}" )
-    done <<< "$SANDBOX_RO_DIRS"
-  else
-    SANDBOX_SITE_DIRS=( "${_SANDBOX_RO_DIRS_DEFAULT[@]}" )
-  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ "$line" = @scc ]; then SANDBOX_SITE_DIRS+=( "${_SANDBOX_SCC_DIRS[@]}" )
+    else                        SANDBOX_SITE_DIRS+=( "${line%/}" ); fi
+  done <<< "${SANDBOX_RO_DIRS:-}"
 }
 
 # apply_sandbox_limits — cap how many processes the jail can create. Call it in the

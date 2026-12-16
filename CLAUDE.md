@@ -27,32 +27,36 @@ agent-agnostic and was never meant to replace it.
 Two layers. No build, no dependency install, no test framework — everything runs from a
 compute node with `$NSLOTS` set.
 
-**`scc-agent`** is a third piece, a general launcher above the core: `--config FILE`
-(sourced shell; **always named, never discovered**, because it is code that would run with the
-user's credentials) plus `--workdir DIR` (the one writable path *and* the agent's cwd, via the
-core's `--work` and `--cwd`). It turns the config into `scc-sandbox` flags and `SANDBOX_*`
-variables — agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the
-private `$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential
-(`TOKEN_FILE` read into its own environment and passed by name, never a flag), masks, binds —
-and never composes an argv, like a workload. `install.sh` symlinks it onto `PATH`; every script
-resolves its location with `readlink -f` so a symlink works (this used to be the documented
-failure). If the run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the
-workdir it is added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript.
-By default it mounts **no site directories**: it exports `SANDBOX_RO_DIRS` set-but-empty (the
-core now treats set-but-empty as "none" and unset as the default list), and the config's `RO_DIRS`
-opts each one in, read-only. `scc-sandbox` itself keeps the full default list, which the
-software-test workload relies on. The core grew `--cwd` (run only; `SANDBOX_START_DIR` → `singularity --pwd`, deliberately not
-applied to the gate, whose workspace differs) and `--shell --cmd STR` (a live, uncaptured
-command, which is how an interactive agent starts).
+**One command, two ways to drive it.** `scc-sandbox` takes either flags (how a workload calls
+it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is sourced shell,
+**always named, never discovered**, because it is code that would run with the user's
+credentials. `--workdir` is the one writable path *and* the cwd (`--work` + `--cwd`). The
+config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables:
+agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the private
+`$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential (`TOKEN_FILE`
+read into its own environment and passed by name, never a flag; `verify` does not read it),
+masks, binds, `RO_DIRS`. `run` then hands the gate those *resolved* settings, not the raw
+flags — forwarding the raw flags would source the config a second time and could disagree
+with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
+with `readlink -f`, so a symlink works (it used to be the documented failure).
+
+**The jail mounts no site directories by default** — only the image, the workspace, the private
+`$HOME` and `$TMPDIR`. `SANDBOX_RO_DIRS` (from `--ro-dir` / `RO_DIRS`) opts them in read-only,
+and `@scc` is the SCC's standard list. The software-test workload passes `--ro-dir @scc`. If the
+run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
+added to `SANDBOX_BLIND_EXTRA`, or the second run could read the first's transcript. `--cwd`
+sets `SANDBOX_START_DIR` → `singularity --pwd` (run only, deliberately not applied to the gate,
+whose workspace differs), and `--shell --cmd STR` runs a live, uncaptured command, which is how
+an interactive agent starts.
 
 **The core** knows nothing about packages, Lmod or case files. A workload talks to it only
 through the `scc-sandbox` CLI:
 
 - **`scc-sandbox`** — `verify` and `run`. `run` calls `scc-sandbox verify` with the *same
-  flags* before launching and refuses to start if it fails; flags: `--image --out --work
-  --name --shell --cmd --mask --setenv --probe --probe-env --meta --note`. `verify`
-  accepts and ignores `--out/--work/--shell/--cmd` so `run` can forward its whole flag
-  list unchanged.
+  resolved settings* before launching and refuses to start if it fails; flags: `--config --workdir --image --ro-dir
+  --out --work --cwd --name --shell --cmd --mask --setenv --probe --probe-env --meta --note`.
+  `verify` accepts and ignores `--out/--work/--cwd/--shell/--cmd`. `run` forwards the
+  *resolved* image, masks, env, probes and notes to the gate.
 - **`lib/jail.sh`** — the only place that composes an argv. Sourced (not executed) by
   `scc-sandbox`, so verification and running use literally the same mounts; if they
   diverge, the gate stops proving anything about the run. `build_sandbox_args <image>
@@ -173,8 +177,10 @@ inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),
 
 ```bash
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-./scc-sandbox verify --image $IMG                         # the core gate — after ANY lib/ change
-./scc-sandbox run    --image $IMG --mask DIR --cmd '…'    # a workload-free run
+./scc-sandbox verify --image $IMG                         # the core gate, bare jail: 14 checks
+./scc-sandbox verify --image $IMG --ro-dir @scc           # …with the SCC dirs mounted: 17 — run after ANY lib/ change
+./scc-sandbox run    --image $IMG --ro-dir @scc --mask DIR --cmd '…'   # a workload-free run
+./scc-sandbox run    --config my.conf --workdir DIR       # the agent from a config, in DIR (see scc-sandbox.conf.example)
 C=workloads/software-test/cases/fftw-3.3.8.env
 ./verify-sandbox.sh $C                                    # the gate with the software-test checks
 ./run-agent.sh      $C --shell                            # interactive, inside the jail
@@ -252,7 +258,7 @@ These came out of building it, usually the hard way.
 4. **`SANDBOX_RO_BINDS` is unchecked.** Optional and per-agent, so a typo in a source
    path fails silently. An assertion that each `src` exists would be cheap.
 5. **BU-specific by construction, and now deliberately so.** The core is named
-   `scc-sandbox` and the site bind list is its default, overridable with
+   `scc-sandbox`; the site bind list (`@scc`) is opt-in through
    `SANDBOX_RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
@@ -262,15 +268,15 @@ These came out of building it, usually the hard way.
    seed for onboarding and folder trust; whether the token alone satisfies its login
    screen was not checked.
 
-7. **`scc-agent` was measured with a dummy token and `claude --version`, not a live login.**
-   Interactive mode (`scc-agent` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
+7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
+   Interactive mode (`scc-sandbox run --config` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
    against the real credential need the user to run them; the token file is never read by the
    assistant. Known quirk when testing from `/scratch`: `$TMPDIR` is bound read-write, so a
    write beside the workdir succeeds there. That is the scratch bind, not the workdir.
 
 ## Decided and reverted — do not relitigate without new information
 
-- **Auto-discovering a project config** (`./.scc-agent.conf`) was declined by the maintainer: the
+- **Auto-discovering a project config** (`./.scc-sandbox.conf`) was declined by the maintainer: the
   config is sourced, so finding one in a project directory would execute it outside the jail
   with the user's credentials. `--config` is always explicit.
 - **Hiding the version directory *entry*** (not just its contents) was built, worked,

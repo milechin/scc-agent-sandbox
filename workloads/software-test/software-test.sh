@@ -97,6 +97,9 @@ SBARGS=( --image "$IMAGE" --name "$NAME"
          # lists a module that cannot be loaded -- which sends an agent off troubleshooting a
          # phantom. Real-run env, not probe-only: the agent must see it too.
          --setenv LMOD_IGNORE_CACHE=yes
+         # The package tree and the module system live under /share, /usr/local and the
+         # project disks: this workload needs the SCC's whole standard set mounted.
+         --ro-dir @scc
          --probe "$HERE/probes.sh"
          --probe-env "SBX_PKG_ROOT=$PKG_ROOT" --probe-env "SBX_PKG=$PKG"
          --probe-env "SBX_VER=$VER" --probe-env "SBX_PRIOR_VER=$PRIOR_VER"

@@ -1,10 +1,10 @@
-# scc-agent project config. A SHELL FILE, sourced by `scc-agent --config THIS`.
+# scc-sandbox project config. A SHELL FILE, sourced by `scc-sandbox --config THIS`.
 #
 # It is code, not data, so it is never discovered: you always name it. Do not source
 # configs you did not write. Every setting is optional. Relative paths in THIS file are
 # relative to this file's directory ($CONFIG_DIR is available if you want it explicitly).
 #
-#   scc-agent --config ~/proj/scc-agent.conf --workdir ~/proj/code
+#   scc-sandbox run --config ~/proj/scc-sandbox.conf --workdir ~/proj/code
 
 # The Singularity image (or give --image, or set SANDBOX_IMAGE).
 IMAGE=/share/singularity/images/files/scc-centos7-2023-06-01.simg
@@ -30,7 +30,8 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 # list them: uncomment what this project actually needs. Each is bound READ-ONLY, nested
 # mounts included, so the agent can read them and never write them. Listing one here also
 # makes everything under it readable, so keep the list as short as the task allows. This
-# is the SCC's standard list, for reference:
+# is the SCC's standard list, for reference. `RO_DIRS=( @scc )` is shorthand for all of it
+# (and what the software-test workload asks for):
 #RO_DIRS=(
 #  /share                       # software trees, modules, container images
 #  /project  /projectnb  /projectnb2
