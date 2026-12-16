@@ -23,67 +23,74 @@ and token) lives in a settings file in `agents/`, so it can be pointed at anyone
 
 ## Quick start
 
-Needs a compute node (`$NSLOTS` set). Clone once, anywhere on a shared filesystem, and put
-the command on your `PATH`:
+Needs a compute node (`$NSLOTS` set).
+
+### 1. Install
+
+Clone once, anywhere on a shared filesystem (not `/scratch` or `/tmp`), and put the command on
+your `PATH`:
 
 ```bash
-git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox   # once
-~/scc-agent-sandbox/install.sh             # symlinks scc-sandbox into ~/bin (or a DIR)
-cp ~/scc-agent-sandbox/scc-sandbox.conf.example ~/myproj/scc-sandbox.conf    # then edit it
-
-scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell   # a shell inside
-scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude   # Claude Code inside
-scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude -- -p 'summarise this repo'
+git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox
+~/scc-agent-sandbox/install.sh        # symlinks scc-sandbox into ~/bin (or give a DIR)
 ```
 
-`--workdir` is the project. The sandbox's settings live in the config, a shell file you name
-with `--config`; `scc-sandbox.conf.example` is commented line by line. **Which agent runs** (its
-executable, arguments and token) lives in a small settings file per agent, chosen with
-`--agent` (`agents/claude.sh` today; see [Agents](#agents)). The config is only about the sandbox.
+### 2. Make a config
 
-### 1. The default is the most restricted sandbox
+```bash
+cp ~/scc-agent-sandbox/scc-sandbox.conf.example ~/myproj/scc-sandbox.conf
+```
 
-With nothing but an image and a `--workdir`, the sandbox contains:
+The config holds the **sandbox's** settings. Only one line is required, `IMAGE`, and the
+example's already works on the SCC. Everything else in it is commented out and optional. It is a
+shell file, so you always name it with `--config`; it is never picked up on its own.
+
+### 3. Start a shell in the sandbox
+
+```bash
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell
+```
+
+`--workdir` is your project. With nothing else, this is the **most restricted** sandbox:
 
 - the image, read-only;
 - your **workdir**: the only place on the shared filesystems the agent can write, and the
-  directory it starts in (so a project-scope `.claude/` there is found);
-- a private, empty `$HOME` (kept in the run directory) and a private `/tmp` (a per-run directory on the run directory's disk, not the host's `/tmp`).
+  directory it starts in;
+- a private, empty `$HOME` and a private `/tmp`, kept in the run directory
+  (`$PWD/sandbox_files/<project>-<stamp>/`; `--out` changes it);
+- **not** `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real home, the host's
+  `/tmp` or your `$TMPDIR`. Host processes are hidden and `qsub` is blocked.
 
-It does **not** contain `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real
-home, the host's `/tmp` or your `$TMPDIR`. Host processes are hidden, and `qsub` is blocked.
-Before every run the **gate** checks all of this, and a run refuses to start if it fails.
+Before every run the **gate** checks all of this, and a run refuses to start if it fails. The
+banner it prints names what is mounted and writable. Type `exit` to leave.
 
-### 2. Edit the config: one line is required
+Other ways to run: `--shell --cmd 'STR'` runs STR live on your terminal, `--cmd 'STR'` alone
+runs it scripted with the output captured, and `scc-sandbox verify --config …` runs the gate and
+nothing else.
 
-Copy `scc-sandbox.conf.example` and check **one line**. Everything else in it is commented
-out, and optional.
+### 4. Start an agent in it
 
-| setting | needed when | what to put |
-|---|---|---|
-| `IMAGE` | always | the Singularity image. The example's `scc-centos7-2023-06-01.simg` works on the SCC as is |
+An agent's settings (its executable, arguments and token) are a small file in `agents/`, chosen
+with `--agent`. Claude Code is shipped as `agents/claude.sh`.
 
-The project directory is the one other required input, and it comes from the command line:
-`--workdir DIR` (or `WORKDIR` in the config).
+1. **Once:** create a subscription token with `claude setup-token` and keep it in a mode-600 file,
+   `~/.config/claude/claude-oauth-token`
+   ([the steps](docs/claude-code.md#1-create-a-subscription-token-once)).
+2. If Claude is not at `~/.local/bin/claude`, edit the first lines of `agents/claude.sh`.
+3. Run it:
 
-**Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
-the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
-variables), `RO_BINDS` and `NAME`.
+```bash
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude
+scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --agent claude -- -p 'summarise this repo'
+```
 
-- **The config is always named, never discovered.** It is sourced, so it is code; one found
-  in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
-  the workdir is not read.
-- **What runs:** `scc-sandbox` needs a mode: `--shell` gives a shell, `--shell --cmd STR`
-  runs STR live, `--cmd STR` alone runs it scripted with output captured, and `verify` runs the
-  gate and nothing else. To start an agent, add `--agent NAME` ([Agents](#agents)).
-- **Run directories** go to `$PWD/sandbox_files/<project>-<stamp>/` (`--out` overrides). When
-  that lies inside the workdir it is **masked** from the agent, or the second run could read
-  the first run's transcript; `run.meta` says so.
+Everything after `--` goes to Claude. More on agent files, another agent, and what the first
+run looks like: [Agents](#agents).
 
-### 3. Adding features, least exposure first
+### 5. Add what the project needs
 
-Each feature is a line in the config or a flag, and each adds exactly what the table says.
-Nothing is on unless you ask.
+Each feature is one config line or one flag, and each adds exactly what the table says. Nothing
+is on unless you ask, and the table runs from least to most exposure.
 
 | to get | add (config / flag) | what the agent can then see or do |
 |---|---|---|
@@ -91,19 +98,11 @@ Nothing is on unless you ask.
 | specific shared drives | `RO_DIRS=( /projectnb/myproj )` / `--ro-dir DIR` | those directories, read-only, and everything under them that you can read |
 | **all** the SCC's shared drives | `RO_DIRS=( @scc )` / `--ro-dir @scc` | `/share`, `/project*`, `/rproject*`, `/restricted`, `/net`, `/ad`, `/usr1`–`/usr4`, `/usr/local`, all read-only |
 | more scratch space | `HOST_TMPDIR=1` / `--host-tmpdir` | your node's `$TMPDIR`, **read-write** (never the host's `/tmp`) |
-| `qsub` | `ALLOW_QSUB=1` / `--allow-qsub` | see below |
+| `qsub` | `ALLOW_QSUB=1` / `--allow-qsub` | see the warning below |
 
-```bash
-# scc-sandbox.conf: start from the most restricted sandbox, then uncomment what you need
-LMOD=1                                  # + the module command
-#RO_DIRS=( /projectnb/myproj )          # + one shared drive
-#RO_DIRS=( @scc )                       # + every SCC drive (includes what LMOD=1 adds)
-```
-
-Everything mounted this way is **read-only**, nested mounts included, and a repeated directory
-is bound once. `--mask PATH` then hides a path *under* a mounted directory (the example in
-[Without a config](#without-a-config-flags-only) does this). `@scc` is a literal keyword, not
-a shell variable.
+Everything mounted this way is **read-only**, nested mounts included. `--mask PATH` hides a
+path *under* a mounted directory, and `@scc` is a literal keyword, not a shell variable
+([details](#--ro-dir-and-scc-which-site-directories-are-mounted)).
 
 **`qsub` is the one feature that breaks containment.** It is blocked by default: the SGE root
 is masked and its spool is not mounted. A submitted job runs on the host as you, outside every
@@ -111,23 +110,48 @@ mask, so with it on the agent can write anywhere you can and read what was hidde
 prints a warning and `run.meta` records `batch_blocked=0`. Whether a live `qsub` works from the
 CentOS 7 image is untested: its SGE clients fail to load their libraries there.
 
-### 4. Config first, flags for one-off changes
+### Config first, flags for one-off changes
 
-The config file is the main interface: put a project's settings there once. Flags change one
-run without editing the file (`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, …). Every
-setting has a config key; the [settings reference](#settings-reference) lists each key with its
-flag. **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
-ignored, with a warning, so a stray one cannot change a run. (A variable you *name* as a
-credential, with `--pass-env`, is passed in by name; that is a different thing.)
-
-How a flag and the config combine:
+Put a project's settings in the config once. A flag changes one run without editing the file
+(`--lmod`, `--ro-dir /extra/dir`, `--max-procs 0`, …). Every setting has a config key; the
+[settings reference](#settings-reference) lists each with its flag.
 
 - **A single value** (`IMAGE`, `WORKDIR`, `NAME`, `MAX_PROCS`): the flag replaces the config.
-- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`): the flags are **added** to
-  the config's.
+- **A list** (`RO_DIRS`, `MASKS`, `SETENV`, `RO_BINDS`): flags are **added** to the config's.
 - **An on/off switch** (`LMOD`, `HOST_TMPDIR`, `ALLOW_QSUB`, `VERBOSE`): on if either turns it on.
 - Relative paths in the config are relative to the config's directory; on the command line, to
   where you are.
+- **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
+  ignored, with a warning, so a stray one cannot change a run.
+
+When the run directory lies inside the workdir it is **masked** from the agent, or the second
+run could read the first run's transcript; `run.meta` says so.
+
+## Agents
+
+An agent is a small settings file in `agents/`, one per agent, holding what is specific to it:
+its **executable**, its **arguments** and its **token**.
+`--agent NAME` reads `agents/NAME.sh` and turns those settings into the same flags you could
+give by hand (so the sandbox is still composed in one place and the gate checks exactly what
+runs). With `--agent` and no `--shell`/`--cmd`, the agent starts live on your terminal, and
+arguments after `--` go to it. Give your own `--cmd` and you get the agent's mounts and token for
+that command instead, with the output captured:
+
+```bash
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude --cmd "claude -p hi"
+```
+
+`agents/claude.sh` is the one shipped; edit its first lines (or copy it): `AGENT_EXECUTABLE`,
+`AGENT_ARGS`, `TOKEN_FILE`, `TOKEN_ENV`. For another agent (Gemini, …) copy
+`agents/TEMPLATE.sh` to `agents/<agent>.sh` and fill it in. **Nothing is copied into your working
+directory:** a bare name is looked up in this clone's `agents/` only, never in the current or
+working directory (the file is sourced code and the agent can write the workdir). To keep your own
+copy anywhere, give its path: `--agent ./my-claude.sh`.
+
+**Claude Code:** the steps are in the [Quick start](#4-start-an-agent-in-it) and
+[docs/claude-code.md](docs/claude-code.md). That logs in for both `claude -p` and the interactive
+TUI. The sandbox's home is clean on purpose, so the TUI shows its first-run setup screens on each
+run. Without `--agent`, the same is done with flags (`--ro-bind`, `--pass-env`); the page shows how.
 
 ## Without a config: flags only
 
@@ -162,38 +186,6 @@ A shell banner names the paths:
 
 Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
 software-install agent, use the workload: `workloads/software-test/README.md`.
-
-### Agents
-
-An agent is a small settings file in `agents/`, one per agent, holding what is specific to it:
-its **executable**, its **arguments** and its **token**.
-`--agent NAME` reads `agents/NAME.sh` and turns those settings into the same flags you could
-give by hand (so the sandbox is still composed in one place and the gate checks exactly what
-runs). With `--agent` and no `--shell`/`--cmd`, the agent starts live on your terminal:
-
-```bash
-scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude                    # Claude Code, live
-scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude -- -p 'hello'      # after --, arguments for the agent
-scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude --cmd "claude -p hi"   # your own command, captured
-```
-
-`agents/claude.sh` is the one shipped; edit its first lines (or copy it): `AGENT_EXECUTABLE`,
-`AGENT_ARGS`, `TOKEN_FILE`, `TOKEN_ENV`. For another agent (Gemini, …) copy
-`agents/TEMPLATE.sh` to `agents/<agent>.sh` and fill it in. **Nothing is copied into your working
-directory:** a bare name is looked up in this clone's `agents/` only, never in the current or
-working directory (the file is sourced code and the agent can write the workdir). To keep your own
-copy anywhere, give its path: `--agent ./my-claude.sh`.
-
-**Claude Code**, three steps, all in [docs/claude-code.md](docs/claude-code.md):
-
-1. Create a subscription token once: `claude setup-token`, stored in a mode-600 file
-   (`~/.config/claude/claude-oauth-token`), never exported from `~/.bashrc`.
-2. Check the paths at the top of `agents/claude.sh`.
-3. `scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude`.
-
-That logs in for both `claude -p` and the interactive TUI. The sandbox's home is clean on
-purpose, so the TUI shows its first-run setup screens on each run. Without `--agent`, the same
-is done with flags (`--ro-bind`, `--pass-env`); the page shows how.
 
 ### Where to clone it, and where to run it from
 
@@ -269,7 +261,7 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `HOST_TMPDIR=1` | `--host-tmpdir` | also bind the node's `$TMPDIR` read-write (never the host's `/tmp`; refused if `$TMPDIR` is `/tmp`) |
 | `MASKS` | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it, applied last. An absent path is skipped and reported; a path that *is* a mounted drive is a gate failure (see [How it works](docs/how-it-works.md)) |
 | `SETENV` | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials use `--pass-env` |
-| `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see section 3 |
+| `ALLOW_QSUB=1` | `--allow-qsub` | allow batch submission: mounts `/usr/local` and `/var/spool/sge`. **Breaks containment**; see [Quick start step 5](#5-add-what-the-project-needs) |
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
