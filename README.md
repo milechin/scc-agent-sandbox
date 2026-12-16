@@ -1,10 +1,11 @@
 # scc-sandbox
 
-A Singularity sandbox for running experimental or untrusted work on the BU SCC, and the
-**workloads** that use it. The core gives you read-only site directories on request, a private
-`$HOME`, a writable workspace, masks that hide paths, a private PID namespace, batch
-submission blocked, and a **gate** that proves all of it before anything runs. A workload
-decides what to run and what to hide.
+A Singularity sandbox for running experimental or untrusted work, such as an AI agent, on the
+BU SCC. It gives you a private `$HOME`, one writable project directory, read-only access to
+the shared drives only when you ask for them, masks that hide paths, a private process
+namespace, `qsub` blocked, and a **gate** that proves all of it before anything runs. A
+**workload** is a script built on it that decides what to run and what to hide; one is included
+(`workloads/software-test/`).
 
 ```
 scc-sandbox                  the one command: runs by default, `verify` only checks; flags or --config FILE
@@ -27,13 +28,16 @@ Needs a compute node (`$NSLOTS` set).
 
 ### 1. Install
 
-Clone once, anywhere on a shared filesystem (not `/scratch` or `/tmp`), and put the command on
-your `PATH`:
+Clone once and put the command on your `PATH`. Clone to a shared filesystem (your home or a
+project disk), not `/scratch` or `/tmp`: those are node-local, so a clone made on a login node
+is not there when your job lands on a compute node.
 
 ```bash
 git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox
 ~/scc-agent-sandbox/install.sh        # symlinks scc-sandbox into ~/bin (or give a DIR)
 ```
+
+(Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the SCC.)
 
 ### 2. Make a config
 
@@ -54,19 +58,33 @@ scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell
 `--workdir` is your project. With nothing else, this is the **most restricted** sandbox:
 
 - the image, read-only;
-- your **workdir**: the only place on the shared filesystems the agent can write, and the
-  directory it starts in;
+- your **workdir**: the only place on the shared filesystems you can write, and the directory
+  the sandbox starts in;
 - a private, empty `$HOME` and a private `/tmp`, kept in the run directory
   (`$PWD/sandbox_files/<project>-<stamp>/`; `--out` changes it);
 - **not** `/share`, `/project*`, `/restricted`, `/net`, `/usr/local`, your real home, the host's
   `/tmp` or your `$TMPDIR`. Host processes are hidden and `qsub` is blocked.
 
-Before every run the **gate** checks all of this, and a run refuses to start if it fails. The
-banner it prints names what is mounted and writable. Type `exit` to leave.
+Before every run the **gate** checks all of this, and a run refuses to start if it fails. Then a
+banner names what you got:
 
-Other ways to run: `--shell --cmd 'COMMAND'` runs COMMAND live on your terminal, `--cmd 'COMMAND'` alone
-runs it scripted with the output captured, and `scc-sandbox verify --config …` runs the gate and
-nothing else.
+```
+  ── sandbox shell ─────────────────────────────────────────────
+   image               scc-centos7-2023-06-01.simg
+   masked              0 path(s)
+   CWD                 /path/to/project
+   Sandbox's HOME dir  .../sandbox_files/<project>-<stamp>/homedir
+   qsub                blocked (SGE_ROOT masked, spool unbound)
+   mounted             no site directories (add with --ro-dir or RO_DIRS)
+```
+
+Type `exit` to leave. Everything under `sandbox_files/<project>-<stamp>/` stays, including the
+run's transcript. If that directory lies inside your workdir it is **masked** from the sandbox,
+or the next run could read the last one's transcript; `run.meta` says so.
+
+Other ways to run: `--shell --cmd 'COMMAND'` runs COMMAND live on your terminal; `--cmd
+'COMMAND'` alone runs it unattended and saves the output; `scc-sandbox verify --config …` runs
+the gate and nothing else.
 
 ### 4. Start an agent in it
 
@@ -124,18 +142,16 @@ Put a project's settings in the config once. A flag changes one run without edit
 - **Environment variables are not an interface:** any `SANDBOX_*` variable in your shell is
   ignored, with a warning, so a stray one cannot change a run.
 
-When the run directory lies inside the workdir it is **masked** from the agent, or the second
-run could read the first run's transcript; `run.meta` says so.
-
 ## Agents
 
 An agent is a small settings file in `agents/`, one per agent, holding what is specific to it:
-its **executable**, its **arguments** and its **token**.
-`--agent NAME` reads `agents/NAME.sh` and turns those settings into the same flags you could
-give by hand (so the sandbox is still composed in one place and the gate checks exactly what
-runs). With `--agent` and no `--shell`/`--cmd`, the agent starts live on your terminal, and
-arguments after `--` go to it. Give your own `--cmd` and you get the agent's mounts and token for
-that command instead, with the output captured:
+its **executable**, its **arguments** and its **token**. `--agent NAME` reads `agents/NAME.sh`
+and turns those settings into the same flags you could give by hand, so the gate still checks
+exactly what runs.
+
+With `--agent` alone, the agent starts live on your terminal, and arguments after `--` go to it.
+With your own `--cmd` as well, your command runs instead, but with the agent's executable and
+token available, and its output is saved:
 
 ```bash
 scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude --cmd "claude -p hi"
@@ -155,69 +171,34 @@ run. Without `--agent`, the same is done with flags (`--ro-bind`, `--pass-env`);
 
 ## Without a config: flags only
 
-The config is optional. The same command works from flags alone, which is also how a
-workload calls it. Nothing to build or install beyond what the SCC already provides
-(`bash`, `git`, `singularity`).
+The config is optional. The same command works from flags alone, which is also how a workload
+calls it:
 
 ```bash
-cd /projectnb/<your-project>          # a shared filesystem — see below
-git clone git@github.com:milechin/scc-agent-sandbox.git
-cd scc-agent-sandbox
-
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-./scc-sandbox verify --image "$IMG"                          # prove the sandbox
-./scc-sandbox --image "$IMG" --shell                         # a shell inside it
-./scc-sandbox --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
+scc-sandbox verify --image "$IMG"                          # prove the sandbox
+scc-sandbox --image "$IMG" --shell                         # a shell inside it
+scc-sandbox --image "$IMG" --ro-dir @scc --mask /share/some/dir --cmd 'ls -A /share/some/dir'   # prints nothing
 ```
 
-Use `https://github.com/milechin/scc-agent-sandbox.git` if you have no SSH key on the
-SCC.
+To test a software-install agent, use the workload: `workloads/software-test/README.md`.
 
-A shell banner names the paths:
+### Where results go, and symlinks
 
-```
-  ── sandbox shell ─────────────────────────────────────────────
-   image               scc-centos7-2023-06-01.simg
-   masked              1 path(s)
-   CWD                 /path/to/project
-   Sandbox's HOME dir  .../sandbox_files/<stamp>/homedir
-   mounted             no site directories (add with --ro-dir or RO_DIRS)
-```
+`sandbox_files/<name>-<stamp>/` is written to the directory you run *from*, not the clone, so
+run from wherever the results belong. `--out <dir>` overrides the location outright. (Run from
+inside the clone and it lands in the clone's `sandbox_files/`, which is `.gitignored`.)
 
-Everything under `sandbox_files/<stamp>/` survives. Type `exit` to leave. To test a
-software-install agent, use the workload: `workloads/software-test/README.md`.
-
-### Where to clone it, and where to run it from
-
-**Clone it on a shared filesystem** — a project disk or your home directory. Not
-`/scratch` or `/tmp`: those are node-local, so a clone made on a login node is not
-there when the job lands on a compute node.
-
-**Run it from wherever the results belong.** `sandbox_files/<name>-<stamp>/` is written to
-the directory you run *from*, not the clone — the harness is a mechanism, not a data
-store. So the usual invocation is from the agent under test:
-
-```bash
-S=/projectnb/<your-project>/scc-agent-sandbox   # the clone, once
-cd /projectnb/<your-project>/my-agent           # the agent under test
-IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
-"$S/scc-sandbox" --image "$IMG" --shell
-```
-
-`--out <dir>` overrides the location outright. Running from inside the clone, as the
-quick start does, puts results in `sandbox_files/`, which is `.gitignored`.
-
-**Symlinks are fine.** Every script finds its real location with `readlink -f`, so
-`install.sh` (or your own `ln -s`) can put `scc-sandbox` (or `software-test.sh`) in
-`~/bin` and the clone can live anywhere. (This used to be the opposite: scripts resolved
-their directory with `dirname "$BASH_SOURCE"`, which a symlink defeated.)
+Symlinks are fine: every script finds its real location with `readlink -f`, so `install.sh`
+(or your own `ln -s`) can put `scc-sandbox` or `software-test.sh` in `~/bin` and the clone can
+live anywhere.
 
 ---
 
 ## Writing a workload
 
 A workload is a script that turns its own settings into `scc-sandbox` flags. The rule that
-keeps the guarantee intact: **it passes flags and never composes an argv.** a run calls
+keeps the guarantee intact: **it passes flags and never composes an argv.** A run calls
 `scc-sandbox verify` with the very same flags before launching, and both go through
 `lib/sandbox.sh`, so what was verified is what runs.
 
@@ -266,8 +247,8 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
 | — | `--shell`, `--shell --cmd COMMAND`, `--cmd COMMAND` | one is required, unless `--agent` starts the agent: a shell; COMMAND live on your terminal (an interactive agent); COMMAND scripted, with output in `$OUT/agent.stdout` and `.stderr` |
-| — | `--out DIR`, `--work DIR`, `--cwd DIR` | `run`: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
-| — | `--agent NAME\|PATH`, `-- ARGS` | `run`/`verify`: load an agent's settings file (`agents/NAME.sh`, or a path); arguments after `--` go to the agent |
+| — | `--out DIR`, `--work DIR`, `--cwd DIR` | the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
+| — | `--agent NAME\|PATH`, `-- ARGS` | load an agent's settings file (`agents/NAME.sh`, or a path); arguments after `--` go to the agent |
 | — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |
 
 ### `--ro-dir` and `@scc`: which site directories are mounted
@@ -372,7 +353,6 @@ the surprises, and how to inspect mounts from inside are in
 - **The process cap is only a ceiling on a runaway fork loop.** It was measured to
   reach the sandbox, not exercised under load. It counts every task you own on the node,
   so a node busy with your other work leaves less room.
-
 - **Container-in-container is unresolved.** Nested Singularity fails in the pilot with
   `libsubid.so.3: cannot open shared object file` — an alma8 binary against CentOS 7
   libraries, *not* the setuid restriction that blocks containers under `bwrap`. The
