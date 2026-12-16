@@ -367,15 +367,20 @@ if [ "$SHELL_MODE" = 1 ]; then
     echo "   image      $(basename "$IMAGE")"
     for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
     echo "   masked     ${#SANDBOX_MASKED[@]} path(s)"
-    echo "   workspace  $WORK            <- the only writable path"
+    echo "   workspace  $WORK            <- your files; writable"
     [ -n "$CWD_ARG" ] && echo "   starts in  $CWD_ARG"
     echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
     echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
-    echo "   read-only  /share, /usr/local, and the rest of the site bind list"
+    if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
+      echo "   mounted    read-only: ${SANDBOX_SITE_BOUND[*]}"
+    else
+      echo "   mounted    no site directories (add with --ro-dir or RO_DIRS)"
+    fi
     [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && echo "   agent dirs ${SANDBOX_AUTOBOUND[*]} <- found in $PWD, mounted under \$HOME"
     echo
-    echo "   Everything outside the workspace is read-only. Type 'exit' to leave; the workspace"
-    echo "   and state directories above survive."
+    echo "   Writable: the workspace, state (\$HOME), \$TMPDIR and scratch /tmp. The image and any"
+    echo "   mounted site directories are read-only. Type 'exit' to leave; the workspace and state"
+    echo "   directories above survive."
     echo "  ───────────────────────────────────────────────────────────────────────────────"
     echo
   }

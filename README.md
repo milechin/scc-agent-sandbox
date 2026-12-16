@@ -95,7 +95,7 @@ A shell banner names the paths:
   ── sandbox shell ─────────────────────────────────────────────
    image      scc-centos7-2023-06-01.simg
    masked     1 path(s)
-   workspace  .../sandbox_files/<stamp>/work   <- the only writable path
+   workspace  .../sandbox_files/<stamp>/work   <- your files; writable
    state      .../sandbox_files/<stamp>/homedir <- $HOME inside; survives exit
 ```
 
@@ -517,7 +517,7 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
 | `$HOME` | private per-run directory, writable, isolated from the real one |
 | this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked where its filesystem is mounted — a workload's answer key is not readable. A run directory inside the workdir is masked too |
-| the workspace | the only writable path |
+| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run, discarded or kept in the run directory), and `$TMPDIR`, which is the node's real scratch directory |
 | batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
 | host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
 | process count | capped — `ulimit -u`, your current tasks plus 2048 by default |
