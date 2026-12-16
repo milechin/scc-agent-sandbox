@@ -283,32 +283,31 @@ nothing to sit on and is skipped.
 
 Details, with the reasoning and the measurements: [docs/agent-settings.md](docs/agent-settings.md).
 
-## What the sandbox guarantees
+## What the gate checks
 
-| | |
-|---|---|
-| the site dirs (`/share`, `/project*`, … — **only those you mount**) | read-only — writes return `EROFS` |
-| filesystems mounted *inside* a site dir | read-only too — each gets its own `:ro` bind (`/restricted/project`, `/restricted/projectnb`) |
-| every `--mask` path | contents hidden, and not readable through `/proc/<pid>/root` either — **only if you pass one**; with none, nothing is hidden |
-| `$HOME` | private per-run directory, writable, isolated from the real one |
-| this harness (`lib/`, `workloads/`, `sandbox_files/`) | masked where its filesystem is mounted — a workload's answer key is not readable. A run directory inside the workdir is masked too |
-| the workspace | the only writable path *on the shared filesystems*. Also writable: the private `$HOME`, `/tmp` and `/var/tmp` (per-run directories on the run directory's disk, never the host's), and the host's `$TMPDIR` **only if you pass `--host-tmpdir`** |
-| batch submission | blocked — `SGE_ROOT` masked, spool unbound, clients dangle |
-| host processes | hidden — private PID and IPC namespace (`--pid --ipc`); 5 visible, not ~284 |
-| process count | capped — `ulimit -u`, your current tasks plus 2048 by default |
-| privileges | none — `CapEff` all zero, `no_new_privs` set (asserted, not enforced by this repo) |
+Before every run, from inside the same container the run will use, the gate checks that:
 
-There is no write path from the sandbox back into your real home: the private `$HOME` is a
-per-run directory, and a credential is passed by name, never bound as a file.
+- the site directories you mounted are read-only, including filesystems mounted inside them (a
+  write returns `EROFS`);
+- every `--mask` path shows empty, and its contents are not reachable through
+  `/proc/<pid>/root` either (only paths you pass are hidden; with no `--mask`, nothing is);
+- `$HOME` is the private per-run directory, not your real one, and a variable passed with
+  `--pass-env` is set without its value being printed;
+- this harness (`lib/`, `workloads/`) is masked, so a workload's answer key is not readable;
+- host processes are hidden (a private PID and IPC namespace);
+- the SGE root is masked and its spool is not mounted, so `qsub` has nothing to use;
+- there are no effective capabilities, `no_new_privs` is set, and the process cap you set
+  (`MAX_PROCS`) reaches the sandbox.
 
-### How it works, and inspecting mounts
+If any check fails, the run does not start. Each check is also tested by breaking the thing it
+guards in a copy and watching the gate go red. The measurements behind them, the surprises, and
+how to inspect mounts from inside are in [docs/how-it-works.md](docs/how-it-works.md).
 
-Bind order is the whole mechanism (Singularity has no `--exclude`, so a mask is an empty
-directory bound over a path, and it must come after its parent). `:ro` does not reach nested
-mounts, so each gets its own bind. The PID/IPC namespaces are private. Every claim in the
-guarantees table above was measured, and `scc-sandbox verify` re-checks it. The measurements,
-the surprises, and how to inspect mounts from inside are in
-[docs/how-it-works.md](docs/how-it-works.md).
+The gate verifies the *setup*. It does not make the sandbox a security boundary: the network is
+open, the kernel is shared, and anything you mount and can read, the agent can read. Two checks
+are weaker than they sound: the privilege checks only confirm what Singularity already does (this
+repo does not enforce it), and the `qsub` block is shown by an empty SGE root, not by a refused
+live job. See [Known limits](#known-limits).
 
 ## Workloads
 
