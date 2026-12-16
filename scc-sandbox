@@ -10,7 +10,7 @@
 #   --config FILE       project settings, a shell file (see scc-sandbox.conf.example). ALWAYS
 #                       NAMED, never discovered: it is sourced, so it is code, and one found in
 #                       a project directory would run with your credentials.
-#   --workdir DIR       the project: the ONE WRITABLE PATH and where the agent starts.
+#   --workdir DIR       the project: the writable workspace, and where the agent starts.
 #                       Shorthand for --work DIR --cwd DIR.
 #   --image FILE        the Singularity image (or IMAGE in the config, or SANDBOX_IMAGE)
 #   --ro-dir PATH *     mount PATH read-only (nested mounts too). `@scc` is the SCC's standard
@@ -21,7 +21,7 @@
 #                       `ps` and argv.txt. Credentials go through TOKEN_FILE / PASS_ENV.
 #   --shell             a shell instead of the agent (with --cmd: STR, live on your terminal)
 #   --cmd STR           run STR instead of the agent; captured to the run directory
-#   --work DIR          the one writable path (alone: no cd)      default $OUT/work   (run only)
+#   --work DIR          the writable workspace (alone: no cd)    default $OUT/work   (run only)
 #   --cwd DIR           start in DIR                                                (run only)
 #   --out DIR           run directory; default $PWD/sandbox_files/<name>-<stamp>    (run only)
 #   --name NAME         label for the default run directory; default: the workdir's name

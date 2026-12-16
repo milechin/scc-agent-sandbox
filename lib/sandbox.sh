@@ -268,7 +268,7 @@ build_sandbox_args() {
   SANDBOX_ARGS+=( --bind "$out/homedir:$HOME" )
 
   # ---- 4. writable workspace --------------------------------------------------
-  # The one place the agent may write. Bound AFTER the read-only dirs so it wins if
+  # The only writable place on the shared filesystems ($HOME, /tmp and $TMPDIR are writable too). Bound AFTER the read-only dirs so it wins if
   # it happens to live under one of them (a workspace under /projectnb is normal).
   SANDBOX_ARGS+=( --bind "$work:$work" )
 
@@ -423,7 +423,7 @@ build_sandbox_args() {
     _mask "$SANDBOX_SELF_DIR"
     # ...but the run's own output usually lives UNDER the harness (sandbox_files/<stamp>/),
     # and the workspace lives under that. Masking the harness would therefore hide the
-    # one writable path the agent has. Bind this run's directory back afterwards --
+    # writable workspace the agent has. Bind this run's directory back afterwards --
     # later wins -- so the agent sees its own run and nothing else: no cases/*.env, no
     # earlier results.
     #

@@ -30,7 +30,7 @@ compute node with `$NSLOTS` set.
 **One command, two ways to drive it.** `scc-sandbox` takes either flags (how a workload calls
 it) or `--config FILE` plus `--workdir DIR` (how a person does). The config is sourced shell,
 **always named, never discovered**, because it is code that would run with the user's
-credentials. `--workdir` is the one writable path *and* the cwd (`--work` + `--cwd`). The
+credentials. `--workdir` is the writable workspace *and* the cwd (`--work` + `--cwd`). The
 config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*` variables:
 agent binary bind (`AGENT_BIN`: `readlink -f`, bound at the same path under the private
 `$HOME`, directory put on `PATH` through `--setenv PREPEND_PATH=`), credential (`TOKEN_FILE`
@@ -169,7 +169,7 @@ directory on purpose — that is the nested layout where the run directory is re
 inside the harness mask, strictly harder than the un-nested default and still live
 whenever anyone runs from the clone. Do not "align" it to `$PWD`.
 
-The run directory holds `work/` (the only writable path), `homedir/` (`$HOME`
+The run directory holds `work/` (the writable workspace), `homedir/` (`$HOME`
 inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),
 `verify.log`, and `agent.stdout`/`.stderr` for scripted runs.
 

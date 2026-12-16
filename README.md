@@ -2,7 +2,7 @@
 
 A Singularity sandbox for running experimental or untrusted work on the BU SCC, and the
 **workloads** that use it. The core gives you read-only site directories on request, a private
-`$HOME`, one writable workspace, masks that hide paths, a private PID namespace, batch
+`$HOME`, a writable workspace, masks that hide paths, a private PID namespace, batch
 submission blocked, and a **gate** that proves all of it before anything runs. A workload
 decides what to run and what to hide.
 
@@ -36,8 +36,8 @@ scc-sandbox run --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code \
                 --cmd "claude -p 'summarise this repo'"                       # scripted
 ```
 
-`--workdir` is the project: it becomes the **one writable path** and the directory the
-agent starts in, so its project-scope `.claude/` is found there. Everything else — image,
+`--workdir` is the project: it becomes the **writable workspace** (the only place on the shared
+filesystems the agent can write) and the directory the agent starts in, so its project-scope `.claude/` is found there. Everything else — image,
 agent binary, credential, masks, extra mounts — lives in the config, a shell file sourced by
 the command. `scc-sandbox.conf.example` is commented line by line. With neither `--cmd` nor
 `--shell`, `run` starts the agent the config names (`AGENT_BIN` / `AGENT_CMD`) on your
@@ -303,12 +303,12 @@ and `--note` repeat):
 | flag | effect |
 |---|---|
 | `--config FILE` | project settings, a sourced shell file; see `scc-sandbox.conf.example`. Always named, never discovered |
-| `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the one writable path, and where the agent starts |
+| `--workdir DIR` | shorthand for `--work DIR --cwd DIR`: the writable workspace, and where the agent starts |
 | `--ro-dir PATH` | (repeats) mount `PATH` read-only, nested mounts included; `@scc` is the SCC's standard list. With none, no site directory is mounted |
 | `--image FILE` | the image; or `SANDBOX_IMAGE` |
 | `--cwd DIR` | `run` only: start the shell or command in DIR (normally `--work`, or below it). Refused if it does not exist on the host |
 | `--shell` with `--cmd STR` | `run`: STR runs attached to your terminal (an interactive agent) instead of a bare shell. `--cmd` alone is scripted and captured |
-| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the one writable path (default `$OUT/work`), and the label used in the default directory name |
+| `--out DIR`, `--work DIR`, `--name NAME` | `run` only: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the writable workspace (default `$OUT/work`), and the label used in the default directory name |
 | `--shell` / `--cmd 'STR'` | `run` only: interactive, or scripted with output in `$OUT/agent.stdout` and `.stderr` |
 | `--mask PATH` | hide the **contents** of `PATH`: an empty directory is bound over it. Applied last. An absent path is skipped and reported; a path that *is* a site dir is a gate failure (see [How it works](#how-it-works)) |
 | `--setenv K=V` | a **non-secret** variable for the sandbox. It appears in `ps` and `argv.txt`; credentials go through `SANDBOX_PASS_ENV` |

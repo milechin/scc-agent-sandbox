@@ -86,7 +86,7 @@ at all if `--image` is given. Flags win over the case, which wins over the envir
 ## Running without a case
 
 The case file is **optional**. It supplies the blinding target, so without one nothing
-is hidden: you get the isolation — read-only `/share`, a private `$HOME`, one writable
+is hidden: you get the isolation — read-only `/share`, a private `$HOME`, a writable
 workspace, the harness masked, batch submission blocked — against a package tree that
 is complete. That is what you want for exercising an agent's behaviour, or the sandbox
 itself, when no version needs hiding.
