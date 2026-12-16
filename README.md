@@ -102,8 +102,24 @@ software-install agent, use the workload: `workloads/software-test/README.md`.
 ### Run an agent instead of a shell
 
 An agent needs three things inside: its **binary**, its **credential**, and its
-**instructions**. For Claude Code, all three are one block — run it from the directory
-holding the skills you are testing, and the `.claude/` there is mounted automatically:
+**instructions** (for Claude Code, `.claude/` in the directory you start from, mounted
+automatically). **With a config, the first two are two lines** and nothing needs exporting:
+
+```bash
+AGENT_BIN=$HOME/.local/bin/claude                    # the binary, bound in and put on PATH
+TOKEN_FILE=$HOME/.config/claude/claude-oauth-token   # a `claude setup-token` token
+```
+
+```bash
+scc-sandbox run --config my.conf --workdir ~/myproj/code                       # interactive
+scc-sandbox run --config my.conf --workdir ~/myproj/code --cmd 'claude -p "…"' # scripted
+```
+
+That is enough for `claude -p`. The **interactive TUI** also wants the setup state described
+below (`HOME_COPIES` in the config, a seed from `tools/claude-home.sh`); whether the token
+alone gets past its login screen has not been tested.
+
+**With flags and environment only** (no config), the same three needs are met like this:
 
 ```bash
 S=/projectnb/<your-project>/scc-agent-sandbox            # the clone
@@ -121,6 +137,14 @@ IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 "$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" \
     --cmd 'claude -p "install fftw 3.3.8" --allowedTools Bash'           # or scripted
 ```
+
+Which of those three lines you need depends on the job:
+
+| line | job | needed when |
+|---|---|---|
+| `SANDBOX_AGENT_DIR` | puts the binary in the jail | always, in some form (`AGENT_BIN` in a config) |
+| `SANDBOX_HOME_FILES` | binds your login credential file | only if you do not use a token (`TOKEN_FILE` / `SANDBOX_PASS_ENV` replace it) |
+| `SANDBOX_HOME_COPIES` | copies in the setup seed | only for the interactive TUI; `claude -p` skips onboarding |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
 The jail replaces your real `$HOME`, so `~/.local/bin/claude` does not exist inside it.
@@ -142,8 +166,8 @@ the command is an absolute path. A version upgrade changes the symlink target, s
 resolve it at launch as above rather than hard-coding it. See
 [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for the token.
 
-**Both lines are needed to stop Claude asking you to authenticate**, and they do
-different jobs — binding only the credential is not enough, which is easy to get
+**On the credential-file route, both lines are needed to stop the interactive TUI asking you
+to authenticate**, and they do different jobs — binding only the credential is not enough, which is easy to get
 wrong because it *looks* like it should be:
 
 | | file | why |
