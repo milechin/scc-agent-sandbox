@@ -64,7 +64,7 @@ scc-sandbox --config ~/myproj/scc-sandbox.conf --workdir ~/myproj/code --shell
 Before every run the **gate** checks all of this, and a run refuses to start if it fails. The
 banner it prints names what is mounted and writable. Type `exit` to leave.
 
-Other ways to run: `--shell --cmd 'STR'` runs STR live on your terminal, `--cmd 'STR'` alone
+Other ways to run: `--shell --cmd 'COMMAND'` runs COMMAND live on your terminal, `--cmd 'COMMAND'` alone
 runs it scripted with the output captured, and `scc-sandbox verify --config …` runs the gate and
 nothing else.
 
@@ -265,7 +265,7 @@ means there is no flag). Lists are written `KEY=( a b )` in the config and repea
 | `MAX_PROCS` | `--max-procs N` | cap on tasks you may run on the node, threads included; `0` turns it off. Default: what you already have plus 2048 |
 | `VERBOSE=1` | `--verbose` | show Singularity's INFO/WARNING output while diagnosing |
 | — | `--config FILE` | the config to use. Always named, never discovered |
-| — | `--shell`, `--shell --cmd STR`, `--cmd STR` | one is required, unless `--agent` starts the agent: a shell; STR live on your terminal (an interactive agent); STR scripted, with output in `$OUT/agent.stdout` and `.stderr` |
+| — | `--shell`, `--shell --cmd COMMAND`, `--cmd COMMAND` | one is required, unless `--agent` starts the agent: a shell; COMMAND live on your terminal (an interactive agent); COMMAND scripted, with output in `$OUT/agent.stdout` and `.stderr` |
 | — | `--out DIR`, `--work DIR`, `--cwd DIR` | `run`: the run directory (default `$PWD/sandbox_files/<name>-<stamp>/`), the workspace if it is not the workdir, and the start directory (refused if absent) |
 | — | `--agent NAME\|PATH`, `-- ARGS` | `run`/`verify`: load an agent's settings file (`agents/NAME.sh`, or a path); arguments after `--` go to the agent |
 | — | `--probe FILE`, `--probe-env K=V`, `--meta K=V`, `--note TEXT` | for workloads: extra gate checks, a variable the probes alone see, a `run.meta` line, a gate-header and banner line. See [Writing a workload](#writing-a-workload) |

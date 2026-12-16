@@ -81,7 +81,7 @@ at all if `--image` is given. Flags win over the case, which wins over the envir
 | `--expect-bin NAME` | recorded as `produced_expect_bin` in `run.meta`; exit status alone is not evidence of an install |
 | `--blind-path PATH` | anything else to hide; repeatable |
 | `--out DIR`, `--work DIR` | the run directory and the workspace |
-| `--shell` / `--agent-cmd 'STR'` | interactive, or scripted |
+| `--shell` / `--agent-cmd 'COMMAND'` | interactive, or scripted |
 
 ## Running without a case
 

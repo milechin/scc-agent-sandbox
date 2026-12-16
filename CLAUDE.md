@@ -72,7 +72,7 @@ and `@scc` is the SCC's standard list. `--lmod` (`LMOD=1`) is the minimal pair f
 run directory (`$PWD/sandbox_files/…`, renamed from `results/`) lies inside the workdir it is
 added to the masks (internally `SANDBOX_BLIND_EXTRA`), or the second run could read the first's transcript. `--cwd`
 sets `SANDBOX_START_DIR` → `singularity --pwd` (run only, deliberately not applied to the gate,
-whose workspace differs), and `--shell --cmd STR` runs a live, uncaptured command, which is how
+whose workspace differs), and `--shell --cmd COMMAND` runs a live, uncaptured command, which is how
 an interactive agent starts.
 
 **The core** knows nothing about packages, Lmod or case files. A workload talks to it only
