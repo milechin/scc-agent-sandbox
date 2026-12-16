@@ -138,13 +138,13 @@ trying to collect. Keeping the mechanism generic and the agent name in a default
 is what keeps it inside the agent-agnostic rule — do not grow agent-specific logic
 around it.
 
-`SANDBOX_HOME_FILES` binds individual files into the private home, opt-in with no
-default because the case it exists for is a credential. Bound rather than copied so no
-live token lands in a run directory; read-write so token refresh works, which is also
-the only write path from the sandbox back into the real home. Measured: an in-place write
-to a bind-mounted file reaches the host, an atomic rename over it does not.
+**There is no `SANDBOX_HOME_FILES`.** It bound a credential file read-write into the private
+home, which made it the only write path from the sandbox back into the real home. Once the token
+route was measured to log in (`claude -p` and the interactive TUI, no credential file bound) it had
+no remaining use, so it was removed rather than kept as a hole. Do not re-add a bind of a real-home
+file without a new reason.
 
-`SANDBOX_PASS_ENV` is the third route for a credential: names of variables to let through
+`SANDBOX_PASS_ENV` is the route for a credential: names of variables to let through
 `-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
 a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
 `ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
@@ -156,9 +156,9 @@ counts every task of the real user on the node, threads included, so a fixed num
 break the launch itself.
 
 `SANDBOX_HOME_COPIES` is the copy counterpart, for config the agent **rewrites**. The
-split is load-bearing and was found the hard way: binding only the credential still
-left interactive Claude Code at a login screen, because onboarding and folder-trust
-state live in `~/.claude.json`, not in `.credentials.json` — and `claude -p` skips
+split is load-bearing and was found the hard way: interactive Claude Code showed
+setup screens even with a credential, because onboarding and folder-trust
+state live in `~/.claude.json` — and `claude -p` skips
 both, so scripted runs looked fine. That file must be copied, not bound: it grew from
 1.3 KB to 42 KB during one short run, all of which a read-write bind would have
 written into the real config. `tools/claude-home.sh` builds a minimal seed and is
@@ -263,11 +263,10 @@ These came out of building it, usually the hard way.
    `SANDBOX_RO_DIRS`; `/share/pkg.N` and image paths live in the software-test workload
    and its cases. Making the site profile fully external for other institutions was
    considered and declined for now — scope is other SCC uses only.
-6. **Interactive mode with `SANDBOX_PASS_ENV` is untested.** Scripted `claude -p`
-   authenticates inside the sandbox from `CLAUDE_CODE_OAUTH_TOKEN` alone (measured, no
-   credential file bound). `--shell` with the TUI still needs the `SANDBOX_HOME_COPIES`
-   seed for onboarding and folder trust; whether the token alone satisfies its login
-   screen was not checked.
+6. **Interactive login with `SANDBOX_PASS_ENV` works** (the maintainer ran the TUI with a real
+   token and no credential file bound). The TUI still shows its setup screens (theme, trust)
+   without the `SANDBOX_HOME_COPIES` seed; whether the seed alone, with the token, skips all of
+   them was not re-measured.
 
 7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
    Interactive mode (`scc-sandbox run --config` with no `--cmd`, a real TTY and the TUI) and `TOKEN_FILE`
@@ -290,8 +289,7 @@ These came out of building it, usually the hard way.
   maintainer: no proxy will be built. Unprivileged `--net --network none` works on
   singularity-ce 4.5.0 (only `lo`; bridged `--net` is refused), but it cuts the agent off
   from its model API, so using it needs a host-side proxy reachable from inside. The
-  network therefore stays open and a credential passed in (`SANDBOX_PASS_ENV`,
-  `SANDBOX_HOME_FILES`) can be exfiltrated; the README states this under Known limits.
+  network therefore stays open and a credential passed in (`SANDBOX_PASS_ENV`) can be exfiltrated; the README states this under Known limits.
 - **Ideas from Anthropic's secure-deployment guide that were considered and not built**
   (the page's container recipe is Docker; this is Singularity on a shared node with no
   root). gVisor/Firecracker/VMs need root or a hypervisor. `--userns-remap` is a dockerd

@@ -44,7 +44,7 @@
 # passes flags; it never composes an argv of its own.
 #
 # Everything else is environment: SANDBOX_AGENT_DIR, SANDBOX_RO_BINDS, SANDBOX_RO_DIRS,
-# SANDBOX_AUTOBIND_*, SANDBOX_HOME_FILES, SANDBOX_HOME_COPIES, SANDBOX_PASS_ENV,
+# SANDBOX_AUTOBIND_*, SANDBOX_HOME_COPIES, SANDBOX_PASS_ENV,
 # SANDBOX_BLIND_EXTRA, SANDBOX_MAX_PROCS, SANDBOX_ALLOW_BATCH, SANDBOX_VERBOSE. See README.
 #
 # Needs a compute node ($NSLOTS set).
@@ -115,7 +115,7 @@ done
 # environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
 IMAGE=""; WORKDIR=""; AGENT_CMD=""; AGENT_BIN=""; NAME=""
 TOKEN_FILE=""; TOKEN_ENV="CLAUDE_CODE_OAUTH_TOKEN"
-PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_FILES=(); HOME_COPIES=(); RO_DIRS=(); HOST_TMPDIR=0
+PASS_ENV=(); MASKS=(); SETENV=(); RO_BINDS=(); HOME_COPIES=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=()
 CONFIG_DIR="$PWD"
 if [ -n "$A_CONFIG" ]; then
   [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
@@ -123,6 +123,7 @@ if [ -n "$A_CONFIG" ]; then
   # shellcheck disable=SC1090
   set +u; . "$A_CONFIG"; set -u
 fi
+[ "${#HOME_FILES[@]}" -eq 0 ] || die "HOME_FILES was removed (it bound a credential file read-write into the sandbox). Use TOKEN_FILE or PASS_ENV for the credential"
 C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME; C_AGENT_CMD=$AGENT_CMD
 
 # ---- image and working directory ----------------------------------------------------
@@ -203,10 +204,6 @@ if [ -n "$TOKEN_FILE" ]; then
 fi
 [ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
 [ "${#RO_BINDS[@]}" -gt 0 ] && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
-if [ "${#HOME_FILES[@]}" -gt 0 ]; then
-  _l=(); for _x in "${HOME_FILES[@]}";  do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done
-  export SANDBOX_HOME_FILES="$(join_nl "${_l[@]}")"
-fi
 if [ "${#HOME_COPIES[@]}" -gt 0 ]; then
   _l=(); for _x in "${HOME_COPIES[@]}"; do _l+=( "$(absrc "$_x" "$CONFIG_DIR")" ); done
   export SANDBOX_HOME_COPIES="$(join_nl "${_l[@]}")"
@@ -278,21 +275,17 @@ if [ -n "$WORKDIR" ]; then
 fi
 
 # SANDBOX_HOME_COPIES: files COPIED into the private home before launch, "src:dst" per
-# line, dst relative to the private home. The counterpart to SANDBOX_HOME_FILES, which
-# binds -- and the difference matters:
-#
-#   bind  a credential. It stays in the real home, nothing is left in the run
-#         directory, and a refreshed token writes back through.
-#   copy  a config file the agent REWRITES. Claude Code rewrites ~/.claude.json on
-#         almost every action, so a read-write bind would push sandbox state into the
-#         real config (78 KB of project history, in the measured case), and its atomic
-#         save would fail against a mount point anyway.
+# line, dst relative to the private home: for config the agent REWRITES. Claude Code rewrites
+# ~/.claude.json on almost every action, so a read-write bind would push sandbox state into the
+# real config (78 KB of project history, in the measured case), and its atomic save would fail
+# against a mount point anyway. (A credential is not a file here: it is passed by name, see
+# TOKEN_FILE / PASS_ENV.)
 #
 # Why an agent needs this at all: the private home is empty, so an interactive agent
 # re-runs first-time setup on every run. For Claude Code that is the theme picker, the
-# login prompt, and then the folder-trust dialog -- all of it state in ~/.claude.json,
-# NOT in the credential file. `claude -p` skips all three, which is why a scripted run
-# can work while an interactive one still asks to authenticate. tools/claude-home.sh
+# login prompt, and then the folder-trust dialog -- all of it state in ~/.claude.json.
+# `claude -p` skips all three, which is why a scripted run can work while an interactive
+# one still shows the setup screens. tools/claude-home.sh
 # builds a minimal seed; see the README.
 HOME_COPIED=()
 while IFS= read -r _cf; do
@@ -350,7 +343,6 @@ fi
   echo "host=$(hostname)"; echo "nslots=${NSLOTS:-unset}"
   echo "cwd=$PWD"; echo "autobound=${SANDBOX_AUTOBOUND[*]:-none}"
   # Paths and names only. Never the contents -- one of these is usually a credential.
-  echo "home_files=${SANDBOX_HOME_FILES_BOUND[*]:-none}"
   echo "home_copies=${HOME_COPIED[*]:-none}"
   echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
   echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"

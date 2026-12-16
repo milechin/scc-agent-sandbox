@@ -164,8 +164,9 @@ cd /projectnb/<your-project>/my-agent                    # ./.claude/skills is p
 "$S/tools/claude-home.sh" ./claude-seed.json "$HOME" "$PWD/work"
 
 export SANDBOX_AGENT_DIR=$HOME/.local                    # the binary; its bin/ goes on PATH
-export SANDBOX_HOME_FILES="$HOME/.claude/.credentials.json:.claude/.credentials.json"
 export SANDBOX_HOME_COPIES="$PWD/claude-seed.json:.claude.json"
+export CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.config/claude/claude-oauth-token)"   # this shell only
+export SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN          # the NAME is passed in; see below
 
 IMG=/share/singularity/images/files/scc-centos7-2023-06-01.simg
 "$S/scc-sandbox" run --image "$IMG" --work "$PWD/work" --shell           # by hand
@@ -178,7 +179,7 @@ Which of those three lines you need depends on the job:
 | line | job | needed when |
 |---|---|---|
 | `SANDBOX_AGENT_DIR` | puts the binary in the sandbox | always, in some form (`AGENT_BIN` in a config) |
-| `SANDBOX_HOME_FILES` | binds your login credential file | only if you do not use a token (`TOKEN_FILE` / `SANDBOX_PASS_ENV` replace it) |
+| `SANDBOX_PASS_ENV` + the token | the credential, passed by name | always (`TOKEN_FILE` in a config) |
 | `SANDBOX_HOME_COPIES` | copies in the setup seed | only for the interactive TUI; `claude -p` skips onboarding |
 
 **The agent binary must be bound in, or the run fails with `command not found` (rc=127).**
@@ -196,24 +197,17 @@ SANDBOX_PASS_ENV=CLAUDE_CODE_OAUTH_TOKEN \
 
 `readlink -f` matters: binding the symlink itself would leave it dangling inside. Measured
 with Claude Code 2.1.348: `claude --version` runs in the sandbox, and `claude -p` authenticates
-from the environment token alone (`home_files=none`). `PATH` inside is clean, which is why
+from the environment token alone. `PATH` inside is clean, which is why
 the command is an absolute path. A version upgrade changes the symlink target, so
 resolve it at launch as above rather than hard-coding it. See
 [SANDBOX_PASS_ENV](#sandbox_pass_env-a-credential-by-environment) for the token.
 
-**On the credential-file route, both lines are needed to stop the interactive TUI asking you
-to authenticate**, and they do different jobs — binding only the credential is not enough, which is easy to get
-wrong because it *looks* like it should be:
-
-| | file | why |
-|---|---|---|
-| `SANDBOX_HOME_FILES` | `.claude/.credentials.json` | the token, **bound** so it stays in your real home |
-| `SANDBOX_HOME_COPIES` | `.claude.json` | setup state, **copied** because Claude rewrites it |
-
 The private `$HOME` starts empty, so Claude Code re-runs first-time setup on every
 run: the theme picker, then the login prompt, then the folder-trust dialog. All three
-are state in `~/.claude.json`, *not* in the credential file. `claude -p` skips all
-three, so a scripted run can work while `--shell` still asks you to log in.
+are state in `~/.claude.json`, which is what `SANDBOX_HOME_COPIES` supplies; the token
+(measured) satisfies the login itself. `claude -p` skips all three, so a scripted run can
+work without the seed. The seed is *copied*, not bound, because Claude rewrites it
+constantly.
 
 `tools/claude-home.sh` writes a seed holding four onboarding keys and the trust flags
 for the directories you name — rather than your real `~/.claude.json`, which is large
@@ -235,7 +229,7 @@ For another agent, the same three settings apply with different values;
 `SANDBOX_AUTOBIND_DIRS` changes the instruction directory name.
 
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
-`argv.txt` recording exactly what ran — including `autobound=`, `home_files=` and
+`argv.txt` recording exactly what ran — including `autobound=` and
 `home_copies=`, so a run says what it was given. Paths only, never contents: one of
 those files is a credential.
 
@@ -330,10 +324,9 @@ Environment, all optional:
 | `SANDBOX_RO_DIRS` | the site directories to mount read-only; **one path per line** (a string, for the same reason as `SANDBOX_RO_BINDS`); `@scc` is the SCC's standard list. Every entry gets its `:ro` bind, nested mounts included. **Unset or empty means none**: only the image, workspace and private home are mounted. `--ro-dir` and the config's `RO_DIRS` fill it |
 | `SANDBOX_AUTOBIND_DIRS` | instruction directory names to look for in the launch directory; default `.claude`, empty to disable |
 | `SANDBOX_AUTOBIND_FROM` | look there instead of the current directory |
-| `SANDBOX_HOME_FILES` | individual files **bound** into the private home, **one `src:dst` per line**, `dst` relative to `$HOME`; how an agent gets its credential |
 | `SANDBOX_HOME_COPIES` | same syntax, but **copied** — for config the agent rewrites, such as `.claude.json` |
 | `SANDBOX_BLIND_EXTRA` | extra paths to **mask**, **one path per line** — the agent's own `sandbox_files/` and test harness |
-| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets a token with no credential file bound. See [below](#sandbox_pass_env-a-credential-by-environment) |
+| `SANDBOX_PASS_ENV` | names of variables to let through the clean environment, **space-separated**; how an agent gets its token. See [below](#sandbox_pass_env-a-credential-by-environment) |
 | `SANDBOX_MAX_PROCS` | absolute cap on tasks (threads included) for the user on the node; `0` turns the cap off. Default: what you already have plus `SANDBOX_PROC_HEADROOM` |
 | `SANDBOX_PROC_HEADROOM` | tasks allowed above what you already have running; default `2048` |
 | `SANDBOX_ALLOW_BATCH=1` | **removes the batch-system block.** A submitted job runs on the host, outside every mask — such a run is neither contained nor blinded |
@@ -425,32 +418,6 @@ bind would provide nothing.
 Set `SANDBOX_AUTOBIND_DIRS` to another name for a non-Claude agent, or to the empty
 string to switch the mechanism off.
 
-### `SANDBOX_HOME_FILES`: credentials and other loose files
-
-Individual files placed in the private home, one `src:dst` per line, `dst` relative to
-`$HOME`. The case it exists for is a **credential** — see
-[Run Claude Code in the sandbox](#run-claude-code-in-the-sandbox) for the Claude Code
-recipe. Opt-in with no default: nothing that moves a credential should happen because
-someone ran from a particular directory. `run.meta` records the *paths* placed this way
-as `home_files=`, never their contents.
-
-The file is **bound, not copied**, so the credential stays in your real home and no
-live token is left in the run directory — which people copy around and attach to
-tickets. (An empty `.credentials.json` does appear under `sandbox_files/<stamp>/homedir/`:
-that is the mount point Singularity materialises, not the token.)
-
-Three consequences of binding rather than copying, all measured:
-
-- The bind is **read-write**, so an agent refreshing an expiring token writes through
-  to your real file. That keeps host and sandbox in sync, and it also means the agent
-  under test can modify or corrupt your real credential.
-- An **atomic** save — write a temp file, rename over the target — **fails**, because
-  you cannot rename over a mount point. In-place writes work. If an agent saves the
-  atomic way, copy the file into `sandbox_files/<stamp>/homedir/.claude/` before the run
-  instead.
-- An API key avoids all of this where it applies: `SINGULARITYENV_ANTHROPIC_API_KEY`
-  is forwarded like the other `SINGULARITYENV_*` variables.
-
 ### `SANDBOX_PASS_ENV`: a credential by environment
 
 ```bash
@@ -487,8 +454,8 @@ documentation:
   service run for other people should use a Console API key instead.
 
 Measured on the pilot image: with only `CLAUDE_CODE_OAUTH_TOKEN` passed this way and
-nothing in `SANDBOX_HOME_FILES` (`home_files=none`), `claude -p` authenticates inside
-the sandbox. Interactive mode was not tested with this variable.
+no credential file bound, both `claude -p` and the interactive TUI log in inside the
+sandbox (the TUI still shows its setup screens without the `SANDBOX_HOME_COPIES` seed).
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
 `~/.config/claude/claude-oauth-token`, read into the environment only at launch. The
@@ -526,9 +493,8 @@ They are then found from any cwd, leaving the writable workspace free to work in
 | process count | capped — `ulimit -u`, your current tasks plus 2048 by default |
 | privileges | none — `CapEff` all zero, `no_new_privs` set (asserted, not enforced by this repo) |
 
-The one deliberate hole: a file placed with `SANDBOX_HOME_FILES` is bound read-write,
-so writes to it reach the real file outside. That is what lets a credential refresh,
-and it is the only path by which the agent can change anything in your real home.
+There is no write path from the sandbox back into your real home: the private `$HOME` is a
+per-run directory, and a credential is passed by name, never bound as a file.
 
 ### Inspecting mounts from inside
 

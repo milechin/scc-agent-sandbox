@@ -51,11 +51,10 @@ TOKEN_FILE=$HOME/.config/claude/claude-oauth-token
 # Non-secret variables for the agent. NEVER a credential: these show in `ps`.
 #SETENV=( LMOD_IGNORE_CACHE=yes )
 
-# Extra read-only binds, one "src:dst" each. HOME_FILES are bound read-write into the
-# private home (dst relative to it); HOME_COPIES are copied (for files the agent rewrites,
-# such as ~/.claude.json — see tools/claude-home.sh).
+# Extra read-only binds, one "src:dst" each. HOME_COPIES are copied into the private home
+# (dst relative to it), for files the agent rewrites, such as ~/.claude.json — see
+# tools/claude-home.sh.
 #RO_BINDS=( /projectnb/myproj/refs:/projectnb/myproj/refs )
-#HOME_FILES=( )
 #HOME_COPIES=( "$CONFIG_DIR/claude-seed.json:.claude.json" )
 
 # Also bind the host's $TMPDIR (the node's per-job scratch) read-write, for work that needs more
