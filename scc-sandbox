@@ -200,7 +200,6 @@ if [ -n "$WORKDIR" ]; then
   # The project's own .claude/ (skills, agents) is found from the working directory.
   export SANDBOX_AUTOBIND_FROM="$WORKDIR"
   METAS+=( "workdir=$WORKDIR" )
-  GATE_NOTES+=( "workdir    $WORKDIR  (writable; the agent starts here)" )
 fi
 [ -n "$A_CONFIG" ] && METAS+=( "config=$A_CONFIG" )
 
@@ -367,9 +366,9 @@ if [ "$SHELL_MODE" = 1 ]; then
     echo "   image      $(basename "$IMAGE")"
     for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
     echo "   masked     ${#SANDBOX_MASKED[@]} path(s)"
-    echo "   workspace  $WORK            <- your files; writable"
-    [ -n "$CWD_ARG" ] && echo "   starts in  $CWD_ARG"
-    echo "   state      $OUT/homedir     <- \$HOME inside; anything the agent writes there survives"
+    echo "   workspace  $WORK            <- your files; writable$([ "$CWD_ARG" = "$WORK" ] && echo ", and where the agent starts")"
+    [ -n "$CWD_ARG" ] && [ "$CWD_ARG" != "$WORK" ] && echo "   starts in  $CWD_ARG"
+    echo "   state      $OUT/homedir     <- the sandbox's \$HOME (settings, transcripts); kept after exit"
     echo "   batch      $([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
     if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
       echo "   mounted    read-only: ${SANDBOX_SITE_BOUND[*]}"
@@ -378,9 +377,8 @@ if [ "$SHELL_MODE" = 1 ]; then
     fi
     [ "${#SANDBOX_AUTOBOUND[@]}" -gt 0 ] && echo "   agent dirs ${SANDBOX_AUTOBOUND[*]} <- found in $PWD, mounted under \$HOME"
     echo
-    echo "   Writable: the workspace, state (\$HOME), \$TMPDIR and scratch /tmp. The image and any"
-    echo "   mounted site directories are read-only. Type 'exit' to leave; the workspace and state"
-    echo "   directories above survive."
+    echo "   Also writable: \$TMPDIR and /tmp. The image and mounted site directories are read-only."
+    echo "   Type 'exit' to leave."
     echo "  ───────────────────────────────────────────────────────────────────────────────"
     echo
   }
