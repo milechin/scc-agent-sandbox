@@ -367,8 +367,12 @@ if [ "$SHELL_MODE" = 1 ]; then
     _row "image" "$(basename "$IMAGE")"
     for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
     _row "masked" "${#SANDBOX_MASKED[@]} path(s)"
-    _row "workspace" "$WORK   <- your files; writable$([ "$CWD_ARG" = "$WORK" ] && echo ", and where the agent starts")"
-    [ -n "$CWD_ARG" ] && [ "$CWD_ARG" != "$WORK" ] && _row "starts in" "$CWD_ARG"
+    if [ "$CWD_ARG" = "$WORK" ]; then
+      _row "CWD" "$WORK"            # one directory is both the start and the writable workspace
+    else                            # no --cwd: the shell starts in $HOME, so name the workspace
+      _row "workspace" "$WORK"
+      [ -n "$CWD_ARG" ] && _row "CWD" "$CWD_ARG"
+    fi
     _row "Sandbox's HOME dir" "$OUT/homedir"
     _row "batch" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — SANDBOX_ALLOW_BATCH is set; jobs escape the sandbox")"
     if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
