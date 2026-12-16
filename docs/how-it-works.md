@@ -108,8 +108,8 @@ a site dir hits the same-destination rule above — the mask is dropped silently
 `lib/sandbox.sh` refuses it by name and the gate fails.
 
 **Your repo is swept in if its filesystem is mounted.** With `--ro-dir @scc` the list includes
-`/projectnb`, so a repo living there arrives read-only — which is how an agent finds
-its skill files, and also how an answer key leaks. `lib/sandbox.sh` masks its own directory
+`/projectnb`, so a repo living there arrives read-only — which is how an answer
+key leaks. `lib/sandbox.sh` masks its own directory
 automatically (with this run's output bound back, so the agent sees its own run and
 nothing else); anything else — a second harness, a notes archive, `.git` — is the
 workload's job, through `--mask`.

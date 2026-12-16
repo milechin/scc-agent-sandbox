@@ -24,7 +24,7 @@ agent-agnostic and was never meant to replace it.
 
 ## Architecture
 
-Two layers. No build, no dependency install, no test framework — everything runs from a
+Three layers: the core, the agent settings files in `agents/`, and the workloads. No build, no dependency install, no test framework — everything runs from a
 compute node with `$NSLOTS` set.
 
 **One command, two ways to drive it.** `scc-sandbox` takes either flags (how a workload calls
@@ -35,16 +35,16 @@ config is resolved **once**, in `scc-sandbox` itself, into flags and `SANDBOX_*`
 **internal** channel to `lib/` and to the child gate; see below):
 masks, binds, `RO_DIRS`, `--pass-env` names. `run` then hands the gate those *resolved* settings, not the raw
 flags — forwarding the raw flags would source the config a second time and could disagree
-with the run. `install.sh` symlinks the command onto `PATH`; every script resolves its location
+with the run. `run` is the default verb (`scc-sandbox --config … --agent claude`; `scc-sandbox run …` means the same); `verify` is the explicit other one. `install.sh` symlinks the command onto `PATH`; every script resolves its location
 with `readlink -f`, so a symlink works (it used to be the documented failure).
 
 **The core knows no agent; settings files do.** `AGENT_EXECUTABLE`, `AGENT_ARGS`, `TOKEN_FILE` and
 `TOKEN_ENV` used to be config keys; the maintainer moved them out so the sandbox config is only
 about the sandbox (they now die with a pointer). `agents/<name>.sh` is a settings-only file and
 `agents/lib.sh` (sourced by `scc-sandbox`) loads it for `--agent NAME`. It only adds *flag values*
-to the lists the launcher already has — `--ro-bind` + `PREPEND_PATH` for an executable under
+to the lists `scc-sandbox` already has — `--ro-bind` + `PREPEND_PATH` for an executable under
 `$HOME` (`readlink -f`, bound at the same path), a `--pass-env` name for the token (read from
-`TOKEN_FILE` into the launcher's own environment, `run` only, never a flag), and a
+`TOKEN_FILE` into `scc-sandbox`'s own environment, `run` only, never a flag), and a
 live `--shell --cmd` start — so it never composes an argv and "verified is what runs" holds.
 Arguments after `--` go to the agent. **`--agent NAME` is looked up in the clone's `agents/` only,
 never in the cwd or workdir**: it is sourced code and the agent can write the workdir. A path
@@ -58,7 +58,7 @@ one-off changes; every setting has a config key (`ALLOW_QSUB`, `MAX_PROCS`,
 `VERBOSE`, `RO_BINDS`, ... each with a flag where a one-off makes sense). `scc-sandbox`
 **unsets any `SANDBOX_*` variable it inherits** (warning with the names) before reading anything, so
 a stray one in a user's shell cannot silently change a run. The `SANDBOX_*` variables that `lib/`
-reads still exist, but only as the internal channel the launcher fills from the config and flags.
+reads still exist, but only as the internal channel `scc-sandbox` fills from the config and flags.
 The one exception is the gate: `run` calls `scc-sandbox verify` as a direct child with
 `_SBX_PARENT=$$` and the child honors the inherited variables only if that equals its `$PPID`
 (a spoofed value does not match). Do not add a user-facing environment variable; add a config key.
@@ -78,9 +78,10 @@ an interactive agent starts.
 **The core** knows nothing about packages, Lmod or case files. A workload talks to it only
 through the `scc-sandbox` CLI:
 
-- **`scc-sandbox`** — `verify` and `run`. `run` calls `scc-sandbox verify` with the *same
-  resolved settings* before launching and refuses to start if it fails; flags: `--config --workdir --image --ro-dir
-  --out --work --cwd --name --shell --cmd --mask --setenv --probe --probe-env --meta --note`.
+- **`scc-sandbox`** — `run` (the default; the word may be left out) and `verify`. `run` calls `scc-sandbox verify` with the *same
+  resolved settings* before launching and refuses to start if it fails; flags are listed in the
+  usage header (`--config --workdir --image --agent … -- ARGS --ro-dir --lmod --mask --setenv --pass-env
+  --probe …`).
   `verify` accepts and ignores `--out/--work/--cwd/--shell/--cmd`. `run` forwards the
   *resolved* image, masks, env, probes and notes to the gate.
 - **`lib/sandbox.sh`** — the only place that composes an argv. Sourced (not executed) by
@@ -171,7 +172,7 @@ no remaining use, so it was removed rather than kept as a hole. Do not re-add a 
 file without a new reason.
 
 `--pass-env` (an agent file's `TOKEN_FILE` feeds it) is the route for a credential (internally `SANDBOX_PASS_ENV`): names of variables to let through
-`-e`, exported as `SINGULARITYENV_<name>` in the launcher's own environment. **Never** add
+`-e`, exported as `SINGULARITYENV_<name>` in `scc-sandbox`'s own environment. **Never** add
 a value to `SANDBOX_ENV` — it becomes the argument list of `env`, so it would show in
 `ps` for every user on the node and be written to `argv.txt`. Only names are recorded.
 Names are validated before `${!name}`, which would otherwise expand `a[$(cmd)]`.
@@ -254,7 +255,8 @@ These came out of building it, usually the hard way.
   `--out` somewhere convenient, so the default path — the one everyone actually uses —
   was the single configuration never exercised. The gate now runs in the same layout
   as a real run for this reason.
-- **Stay agent-agnostic.** The agent is a command string. No knowledge of a particular
+- **Stay agent-agnostic.** The agent is an executable plus arguments, described in a settings file
+  under `agents/` that the core only loads. No knowledge of a particular
   skill, prompt, or reference layout belongs here, or the repo stops being liftable
   to someone else's agent. Anything task-specific (a package tree, Lmod, a case) belongs
   in a workload, never in `lib/` or `scc-sandbox`; the core takes masks, environment
@@ -293,9 +295,8 @@ These came out of building it, usually the hard way.
    token, no credential file and no seed). It shows the theme picker on each run, because the home
    is clean by design.
 
-7. **The config path was measured with a dummy token and `claude --version`, not a live login.**
-   Interactive mode (`--agent claude`, a real TTY and the TUI) and an agent file
-   against the real credential need the user to run them; the token file is never read by the
+7. **The `--agent` path was measured with a dummy token, `claude --version` and Claude's debug log, not a live login.**
+   Interactive mode (`--agent claude`, a real TTY and the TUI) against the real credential need the user to run them; the token file is never read by the
    assistant. Known quirk when testing from `/scratch` with `--host-tmpdir`: `$TMPDIR` is bound read-write, so a
    write beside the workdir succeeds there. That is the scratch bind, not the workdir.
 
@@ -330,9 +331,14 @@ These came out of building it, usually the hard way.
   declined: they moved into the workload with no symlink, so `cases/fftw-3.3.8.env` is
   now `workloads/software-test/cases/fftw-3.3.8.env`. `software-test.sh` takes a case at any path.
 - **`SANDBOX_*` environment variables as a user interface** were removed by the maintainer in
-  favour of the config plus flags; `SANDBOX_AGENT_DIR` (redundant with `AGENT_EXECUTABLE`/`RO_BINDS`),
+  favour of the config plus flags; `SANDBOX_AGENT_DIR` (redundant with an agent file's executable bind and `RO_BINDS`),
   `SANDBOX_IMAGE`, `SANDBOX_PROC_HEADROOM` (now fixed at 2048) and the rest no longer work from the
   shell. The ambient ones are ignored with a warning.
+- **The `PASS_ENV` config key** was removed at the maintainer's request: it was an environment-as-interface
+  setting (export a secret, then name it) and agent-specific in the example. `--pass-env NAME` stays,
+  and an agent file's token feeds it. The old key dies with a pointer.
+- **A separate `scc-claude` command** and the instruction-directory **autobind** were removed (see
+  Architecture): one command, `--agent` for the agent, and the project's `.claude/` is just in the workdir.
 - **Calling `scc-singularity` directly** was rejected: every bind it generates is
   read-write, which is right for interactive work and wrong for a sandbox. Its bind list
   and `SINGULARITYENV_*` handling are borrowed; the argv is composed here.

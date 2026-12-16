@@ -90,7 +90,7 @@ no credential file bound, both `claude -p` and the interactive TUI log in inside
 sandbox (the TUI shows its first-run setup screens, since the home is clean).
 
 **Where to keep the token:** a mode-600 file in your real home, e.g.
-`~/.config/claude/claude-oauth-token`, read into the launcher's environment only at launch (by `--agent`). The
+`~/.config/claude/claude-oauth-token`, read into `scc-sandbox`'s own environment only at launch (by `--agent`). The
 sandbox replaces `$HOME`, so the agent cannot see it. Not under `/project*` (bound
 read-only into the sandbox when you mount it), not in the repo, and not exported from `~/.bashrc`, because
 the variable outranks your saved `/login` and would change your normal Claude sessions.

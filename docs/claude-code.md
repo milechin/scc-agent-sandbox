@@ -59,7 +59,7 @@ sandbox's home is **clean on purpose** — none of your local Claude settings ar
 the TUI shows its first-run setup (the theme picker, and the folder-trust prompt the first time
 it sees a directory) on each run.
 
-**With flags only** (no config), the same two needs are met like this:
+**Without `--agent`** (flags only, no settings file), the same two needs are met like this:
 
 ```bash
 cd /projectnb/<your-project>/my-agent                    # its ./.claude/skills is found (project scope)
