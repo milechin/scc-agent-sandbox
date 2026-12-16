@@ -10,7 +10,7 @@ A general Singularity sandbox for running experimental or untrusted work on the 
 real package tree with one version hidden and see what it does.
 
 `README.md` is the short guide; `docs/how-it-works.md` (every gotcha, all measured rather than
-assumed), `docs/agent-settings.md` and `docs/claude-code.md` hold the long form; `workloads/software-test/README.md` documents the workload. This file carries
+assumed), `docs/agent-settings.md`, `docs/claude-code.md` and `docs/writing-a-workload.md` hold the long form; `workloads/software-test/README.md` documents the workload. This file carries
 what they do not: how to work on it, what is still open, and what was tried and rejected.
 
 ## Origin
