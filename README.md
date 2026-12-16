@@ -67,7 +67,7 @@ The project directory is the one other required input, and it comes from the com
 
 **Optional**, each commented out in the example and covered below: `RO_DIRS` and `LMOD` (what
 the sandbox can see, section 3), `HOST_TMPDIR`, `MASKS` (hide paths), `SETENV` (plain
-variables), `RO_BINDS`, `AUTOBIND_DIRS` and `NAME`.
+variables), `RO_BINDS` and `NAME`.
 
 - **The config is always named, never discovered.** It is sourced, so it is code; one found
   in a project directory would run with your credentials. A `.scc-sandbox.conf` sitting in
