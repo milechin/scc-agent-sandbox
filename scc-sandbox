@@ -1,0 +1,440 @@
+#!/bin/bash
+# scc-sandbox — run an agent or any untrusted work in a verified Singularity sandbox on the SCC.
+#
+#   scc-sandbox --config FILE --workdir DIR --agent claude   # an agent, live on your terminal
+#   scc-sandbox --config FILE --workdir DIR --shell          # a shell in the sandbox
+#   scc-sandbox --config FILE --workdir DIR --cmd 'COMMAND'  # scripted; output captured
+#   scc-sandbox --image IMG --shell                          # a bare shell, no config at all
+#   scc-sandbox verify [same flags]                          # prove the sandbox; run nothing
+# (`run` is the default verb: `scc-sandbox run …` means the same.)
+#
+# flags (repeatable ones are marked *):
+#   --config FILE       project settings, a shell file (see scc-sandbox.conf.example). ALWAYS
+#                       NAMED, never discovered: it is sourced, so it is code, and one found in
+#                       a project directory would run with your credentials.
+#   --workdir DIR       the project: the writable workspace, and where the agent starts.
+#                       Shorthand for --work DIR --cwd DIR.
+#   --image FILE        the Singularity image (or IMAGE in the config)
+#   --ro-dir PATH *     mount PATH read-only (nested mounts too). `@scc` is the SCC's standard
+#                       list (/share, /project*, /usr/local ...). Default: NONE -- only the
+#                       image, the workspace and the private home are mounted.
+#   --host-tmpdir       also bind the host's $TMPDIR (the node's job scratch) read-write, for
+#                       work that wants the node's local scratch rather than the private /tmp. The host's /tmp is
+#                       never bound. Or HOST_TMPDIR=1 in the config, or SANDBOX_HOST_TMPDIR=1.
+#   --lmod              make the `module` command work inside: mounts /usr/local (Lmod and its
+#                       profile) and /share (the module files and package trees) read-only.
+#                       Or LMOD=1 in the config. Needs nothing else; `--ro-dir @scc` includes it.
+#   --ro-bind SRC:DST * an extra read-only bind (or RO_BINDS in the config)
+#   --pass-env NAME *   let an environment variable through by name 
+#   --allow-qsub        ALLOW batch submission (or ALLOW_QSUB=1): a job runs on the host OUTSIDE
+#                       every mask. Mounts /usr/local and /var/spool/sge. Off by default.
+#   --max-procs N       cap on tasks you may run on the node, 0 = off (or MAX_PROCS in the config)
+#   --verbose           show Singularity's INFO/WARNING output while diagnosing (or VERBOSE=1)
+#   --mask PATH *       hide the CONTENTS of PATH (an empty directory is bound over it)
+#   --setenv K=V *      non-secret variable for the sandbox. NOT for credentials: it appears in
+#                       `ps` and argv.txt. Credentials go through --pass-env.
+#   --shell             a shell (with --cmd: COMMAND, live on your terminal)
+#   --cmd COMMAND       run COMMAND; captured to the run directory
+#   --work DIR          the writable workspace (alone: no cd)    default $OUT/work   (run only)
+#   --cwd DIR           start in DIR                                                (run only)
+#   --out DIR           run directory; default $PWD/sandbox_files/<name>-<stamp>    (run only)
+#   --name NAME         label for the default run directory; default: the workdir's name
+#   --probe FILE *      extra gate checks, run inside the same container instance (lib/gate.sh)
+#   --probe-env K=V *   variable for the probes only; the real run does not see it
+#   --meta K=V *        extra line for run.meta
+#   --note TEXT *       extra line for the gate header and the shell banner
+#
+#
+# `run` needs --shell or --cmd. To start a particular agent (executable, arguments, token) use its
+# settings file in agents/ with --agent NAME (or --agent ./path.sh): it turns its own settings into
+# the flags above. Arguments after -- go to the agent. NAME is looked up in the clone only, never in
+# the current or working directory.
+# Combining: a single value (image, workdir, name) is flag > config; a list
+# (RO_DIRS, MASKS, SETENV) is config + flags added together (and replaces SANDBOX_RO_DIRS); a
+# switch (LMOD, HOST_TMPDIR) is on if any layer turns it on. Relative paths inside the config
+# are relative to the config's directory; on the command line, to where you are.
+#
+# `run` runs the gate first and REFUSES TO START if it fails. It does so by calling
+# `scc-sandbox verify` with the very same resolved settings, and both go through
+# lib/sandbox.sh, so what is verified is literally what is run. A workload (workloads/*)
+# passes flags; it never composes an argv of its own.
+#
+# The config is the main interface; flags are for one-off changes. Environment variables are
+# NOT read: a SANDBOX_* variable in your shell is ignored (with a warning), so a stray one cannot
+# change a run. See README.
+#
+# Needs a compute node ($NSLOTS set).
+set -uo pipefail
+
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+
+# Environment variables are not an interface. Drop any SANDBOX_* the caller's shell has, so a stray
+# one cannot silently change a run. The one exception is the gate: `run` calls `scc-sandbox verify`
+# as a direct child and hands it the RESOLVED settings through these very variables, marked by
+# _SBX_PARENT (the parent's pid, which only a real parent can match).
+if [ "${_SBX_PARENT:-}" != "$PPID" ]; then
+  _ign=$(compgen -v SANDBOX_ | tr '\n' ' ')
+  for _v in $(compgen -v SANDBOX_); do unset "$_v"; done
+  [ -z "$_ign" ] || echo "scc-sandbox: ignoring environment variable(s): ${_ign}-- settings come from the config file and flags (see README)" >&2
+  unset _ign _v
+fi
+unset _SBX_PARENT
+# shellcheck source=lib/sandbox.sh
+. "$HERE/lib/sandbox.sh"
+# shellcheck source=lib/gate.sh
+. "$HERE/lib/gate.sh"
+
+usage() { awk 'NR>1 && /^#/{sub(/^# ?/,""); print; next} NR>1{exit}' "$0"; }
+die() { echo "scc-sandbox: $*" >&2; exit 2; }
+
+# `run` is the default: the word may be left out (`scc-sandbox --config … --agent claude`).
+CMD=${1:-}
+case "$CMD" in
+  verify|run) shift ;;
+  -h|--help|"") usage; [ -n "$CMD" ] && exit 0; exit 2 ;;
+  -*) CMD=run ;;
+  *) die "unknown command '$CMD' (verify, or run which is the default and can be left out)" ;;
+esac
+
+need() { [ "$2" -ge 2 ] || die "$1 needs a value"; }
+valid_assign() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*=.*$ ]]; }
+valid_name() { [[ $1 =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; }
+# abs PATH BASE: PATH made absolute against BASE (no symlink resolving, no existence test).
+abs() { case $1 in /*) printf '%s' "$1" ;; *) printf '%s/%s' "$2" "${1#./}" ;; esac; }
+# absrc "src:dst" BASE: the same for the source half of a bind entry.
+absrc() { local s=${1%%:*} d=${1#*:}; printf '%s:%s' "$(abs "$s" "$2")" "$d"; }
+join_nl() { local IFS=$'\n'; printf '%s' "$*"; }
+
+A_CONFIG=""; A_WORKDIR=""; A_IMAGE=""; A_OUT=""; A_WORK=""; A_CWD=""; A_NAME=""; A_CMD=""
+SHELL_MODE=0; CMD_GIVEN=0
+A_MASKS=(); A_SETENV=(); A_RODIRS=(); A_HOSTTMP=0; A_LMOD=0; A_QSUB=0; A_MAXPROCS=""; A_VERBOSE=0; A_ROBINDS=(); A_PASS=(); A_AGENT=""; A_AGENT_ARGS=(); AGENT_START_CMD=""
+GATE_PROBES=(); GATE_PROBE_ENV=(); GATE_NOTES=(); METAS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --config)    need "$1" $#; A_CONFIG=$2; shift 2 ;;
+    --workdir)   need "$1" $#; A_WORKDIR=$2; shift 2 ;;
+    --image)     need "$1" $#; A_IMAGE=$2; shift 2 ;;
+    --out)       need "$1" $#; A_OUT=$2; shift 2 ;;
+    --work)      need "$1" $#; A_WORK=$2; shift 2 ;;
+    --cwd)       need "$1" $#; A_CWD=$2; shift 2 ;;
+    --name)      need "$1" $#; A_NAME=$2; shift 2 ;;
+    --shell)     SHELL_MODE=1; shift ;;
+    --cmd)       need "$1" $#; A_CMD=$2; CMD_GIVEN=1; shift 2 ;;
+    --ro-dir)    need "$1" $#; [ -n "${2%/}" ] || die "--ro-dir '$2' is not a path"
+                 A_RODIRS+=( "$2" ); shift 2 ;;
+    --host-tmpdir) A_HOSTTMP=1; shift ;;
+    --lmod)      A_LMOD=1; shift ;;
+    --allow-qsub) A_QSUB=1; shift ;;
+    --verbose)   A_VERBOSE=1; shift ;;
+    --max-procs) need "$1" $#; [[ $2 =~ ^[0-9]+$ ]] || die "--max-procs wants a number, got '$2'"
+                 A_MAXPROCS=$2; shift 2 ;;
+    --ro-bind)   need "$1" $#; [[ $2 == ?*:?* ]] || die "--ro-bind wants SRC:DST, got '$2'"
+                 A_ROBINDS+=( "$2" ); shift 2 ;;
+    --pass-env)  need "$1" $#; valid_name "$2" || die "--pass-env '$2' is not a variable name"
+                 A_PASS+=( "$2" ); shift 2 ;;
+    --agent)     need "$1" $#; A_AGENT=$2; shift 2 ;;
+    --)          shift; A_AGENT_ARGS=( "$@" ); break ;;
+    --mask)      need "$1" $#
+                 # Empty or "/" would hide nothing useful or the whole container.
+                 [ -n "${2%/}" ] || die "--mask '$2' is not a path to hide"
+                 A_MASKS+=( "$2" ); shift 2 ;;
+    --setenv)    need "$1" $#; valid_assign "$2" || die "--setenv wants NAME=VALUE, got '$2'"
+                 A_SETENV+=( "$2" ); shift 2 ;;
+    --probe)     need "$1" $#; GATE_PROBES+=( "$2" ); shift 2 ;;
+    --probe-env) need "$1" $#; valid_assign "$2" || die "--probe-env wants NAME=VALUE, got '$2'"
+                 GATE_PROBE_ENV+=( "$2" ); shift 2 ;;
+    --meta)      need "$1" $#; valid_assign "$2" || die "--meta wants KEY=VALUE, got '$2'"
+                 METAS+=( "$2" ); shift 2 ;;
+    --note)      need "$1" $#; GATE_NOTES+=( "$2" ); shift 2 ;;
+    -h|--help)   usage; exit 0 ;;
+    *)           die "unknown argument '$1'" ;;
+  esac
+done
+
+# ---- the config ---------------------------------------------------------------------
+# Every setting is initialised here FIRST, so a variable of the same name in your own
+# environment (IMAGE, NAME, WORKDIR are common) cannot leak in as if the config had set it.
+IMAGE=""; WORKDIR=""; NAME=""
+AGENT_EXECUTABLE=""; AGENT_ARGS=(); AGENT_BIN=""; AGENT_CMD=""; TOKEN_FILE=""; TOKEN_ENV=""   # moved to agents/
+MASKS=(); SETENV=(); RO_BINDS=(); RO_DIRS=(); HOST_TMPDIR=0; HOME_FILES=(); HOME_COPIES=(); PASS_ENV=(); LMOD=0
+ALLOW_QSUB=0; MAX_PROCS=""; VERBOSE=0
+CONFIG_DIR="$PWD"
+if [ -n "$A_CONFIG" ]; then
+  [ -f "$A_CONFIG" ] || die "no such config file: $A_CONFIG"
+  CONFIG_DIR=$(cd "$(dirname "$A_CONFIG")" && pwd -P) || exit 1
+  # shellcheck disable=SC1090
+  set +u; . "$A_CONFIG"; set -u
+fi
+[ "${#HOME_FILES[@]}" -eq 0 ] || die "HOME_FILES was removed (it bound a credential file read-write into the sandbox). Use an agent settings file (--agent) for the credential"
+[ "${#PASS_ENV[@]}" -eq 0 ] || die "PASS_ENV was removed from the config: pass a variable by name with --pass-env NAME (an agent settings file does this for its token)"
+[ "${#HOME_COPIES[@]}" -eq 0 ] || die "HOME_COPIES was removed: the sandbox's home is deliberately clean of local settings"
+[ -z "$AGENT_BIN$AGENT_CMD$AGENT_EXECUTABLE$TOKEN_FILE$TOKEN_ENV" ] && [ "${#AGENT_ARGS[@]}" -eq 0 ] ||
+  die "AGENT_EXECUTABLE, AGENT_ARGS, TOKEN_FILE and TOKEN_ENV are not sandbox settings any more: they live in the agent's settings file (agents/claude.sh, chosen with --agent). The config is only about the sandbox"
+C_IMAGE=$IMAGE; C_WORKDIR=$WORKDIR; C_NAME=$NAME
+
+# ---- image and working directory ----------------------------------------------------
+if   [ -n "$A_IMAGE" ];  then IMAGE=$(abs "$A_IMAGE" "$PWD")
+elif [ -n "$C_IMAGE" ];  then IMAGE=$(abs "$C_IMAGE" "$CONFIG_DIR")
+fi
+[ -n "$IMAGE" ] || die "no image: give --image <file>, or IMAGE in the config"
+
+WORKDIR=""
+if   [ -n "$A_WORKDIR" ]; then WORKDIR=$(abs "$A_WORKDIR" "$PWD")
+elif [ -n "$C_WORKDIR" ]; then WORKDIR=$(abs "$C_WORKDIR" "$CONFIG_DIR"); fi
+if [ -n "$WORKDIR" ]; then
+  [ -d "$WORKDIR" ] || die "working directory does not exist: $WORKDIR"
+  WORKDIR=$(cd "$WORKDIR" && pwd -P) || exit 1
+  [ "$WORKDIR" != / ] || die "refusing / as the working directory: it would be writable"
+fi
+NAME=${A_NAME:-${C_NAME:-$([ -n "$WORKDIR" ] && basename "$WORKDIR")}}
+
+# ---- masks, environment, mounts -----------------------------------------------------
+GATE_MASKS=(); SANDBOX_SETENV=(); _ro=()
+for _m in "${MASKS[@]:-}";   do [ -n "$_m" ] && GATE_MASKS+=( "$(abs "$_m" "$CONFIG_DIR")" ); done
+for _m in "${A_MASKS[@]:-}"; do [ -n "$_m" ] && GATE_MASKS+=( "$(abs "$_m" "$PWD")" ); done
+for _e in "${SETENV[@]:-}" "${A_SETENV[@]:-}"; do
+  [ -n "$_e" ] || continue
+  valid_assign "$_e" || die "SETENV wants NAME=VALUE, got '$_e'"
+  SANDBOX_SETENV+=( "$_e" )
+done
+# What is mounted besides the image, the workspace and the private home: NOTHING unless
+# listed. `@scc` stands for the site's standard list (lib/sandbox.sh).
+for _d in "${RO_DIRS[@]:-}";   do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$CONFIG_DIR")" ); done
+for _d in "${A_RODIRS[@]:-}";  do [ -n "$_d" ] && _ro+=( "$([ "$_d" = @scc ] && echo @scc || abs "$_d" "$PWD")" ); done
+# Lmod lives in the host's /usr/local and its module tree is under /share: those two, no more.
+if [ "$A_LMOD" = 1 ] || [ "${LMOD:-0}" = 1 ]; then _ro+=( /usr/local /share ); fi
+# qsub: the clients live under /usr/local and the SGE spool is /var/spool/sge. Allowing it
+# breaks containment (a job runs on the host outside every mask), so it is never implied.
+if [ "$A_QSUB" = 1 ] || [ "${ALLOW_QSUB:-0}" = 1 ]; then
+  export SANDBOX_ALLOW_BATCH=1; _ro+=( /usr/local /var/spool/sge )
+fi
+[ "${#_ro[@]}" -gt 0 ] && export SANDBOX_RO_DIRS="$(join_nl "${_ro[@]}")"
+
+# The host's $TMPDIR is opt-in: --host-tmpdir, HOST_TMPDIR=1 in the config, or the environment
+# variable. (The config uses HOST_TMPDIR because a config variable named TMPDIR would clobber
+# the real one.) The host's /tmp is never bound, so refuse a $TMPDIR that IS /tmp.
+if [ "$A_HOSTTMP" = 1 ] || [ "${HOST_TMPDIR:-0}" = 1 ]; then export SANDBOX_HOST_TMPDIR=1; fi
+if [ -n "${SANDBOX_HOST_TMPDIR:-}" ]; then
+  [ -n "${TMPDIR:-}" ] && [ -d "$TMPDIR" ] || die "host \$TMPDIR requested but \$TMPDIR is unset or not a directory"
+  case "${TMPDIR%/}" in
+    ""|/tmp|/var/tmp) die "\$TMPDIR is '$TMPDIR', which would expose the host's /tmp; refusing" ;;
+  esac
+fi
+
+# The agent: --agent NAME|PATH loads that settings file (agents/lib.sh), which adds its binds,
+# PATH, credential name and instruction directories to the lists above and says how to start it.
+if [ -n "$A_AGENT" ]; then
+  # shellcheck source=agents/lib.sh
+  . "$HERE/agents/lib.sh"
+  [ "$CMD_GIVEN" = 0 ] || [ "${#A_AGENT_ARGS[@]}" -eq 0 ] || die "give agent arguments after -- OR your own --cmd, not both"
+  scc_agent_load "$A_AGENT" "$CMD" "${A_AGENT_ARGS[@]}"
+  # No --shell/--cmd: start the agent live on your terminal.
+  if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then SHELL_MODE=1; CMD_GIVEN=1; A_CMD=$AGENT_START_CMD; fi
+elif [ "${#A_AGENT_ARGS[@]}" -gt 0 ]; then
+  die "arguments after -- are for an agent: give --agent NAME"
+fi
+
+# Credentials: NAMES only. The value is already in this process's environment (the agent
+# settings loader put it there) and is handed over by name (SANDBOX_PASS_ENV): it is never an
+# argument of any command, so it is not in `ps`, argv.txt or run.meta, and not printed.
+PASS=()
+for _p in "${A_PASS[@]:-}"; do
+  [ -n "$_p" ] || continue
+  valid_name "$_p" || die "--pass-env '$_p' is not a variable name"
+  PASS+=( "$_p" )
+done
+[ -n "${PASS[*]:-}" ] && export SANDBOX_PASS_ENV="${PASS[*]}"
+for _b in "${A_ROBINDS[@]:-}"; do [ -n "$_b" ] && RO_BINDS+=( "$_b" ); done
+[ "${#RO_BINDS[@]}" -gt 0 ] && export SANDBOX_RO_BINDS="$(join_nl "${RO_BINDS[@]}")"
+# Settings that were environment variables: now config keys, resolved here into the variables
+# lib/sandbox.sh reads. (They are internal; the caller's own SANDBOX_* were dropped above.)
+[ -n "$A_MAXPROCS" ] && MAX_PROCS=$A_MAXPROCS
+[ -z "$MAX_PROCS" ] || [[ $MAX_PROCS =~ ^[0-9]+$ ]] || die "MAX_PROCS wants a number, got '$MAX_PROCS'"
+[ -z "$MAX_PROCS" ] || export SANDBOX_MAX_PROCS=$MAX_PROCS
+if [ "$A_VERBOSE" = 1 ] || [ "${VERBOSE:-0}" = 1 ]; then export SANDBOX_VERBOSE=1; fi
+if [ -n "$WORKDIR" ]; then
+  METAS+=( "workdir=$WORKDIR" )
+fi
+[ -n "$A_CONFIG" ] && METAS+=( "config=$A_CONFIG" )
+
+# ---- verify -------------------------------------------------------------------------
+if [ "$CMD" = verify ]; then
+  # --out, --work, --cwd, --shell and --cmd are accepted and ignored: the gate makes its
+  # own run directory and workspace (lib/gate.sh says why).
+  apply_sandbox_limits
+  GATE_IMAGE=$IMAGE
+  sandbox_verify
+  exit $?
+fi
+
+# ---- run ----------------------------------------------------------------------------
+RUN_CMD=$A_CMD
+if [ "$SHELL_MODE" = 0 ] && [ "$CMD_GIVEN" = 0 ]; then
+  die "give --shell (interactive) or --cmd '<cmd>' (scripted), or start an agent with --agent NAME (agents/)"
+fi
+# --shell with --cmd is allowed: the command runs attached to your terminal (an
+# interactive agent), instead of a bare shell. --cmd alone is scripted and captured.
+WORK=""; CWD_ARG=""
+[ -n "$A_WORK" ] && WORK=$(abs "$A_WORK" "$PWD")
+[ -z "$WORK" ] && WORK=$WORKDIR
+[ -n "$A_CWD" ] && CWD_ARG=$(abs "$A_CWD" "$PWD")
+[ -z "$CWD_ARG" ] && CWD_ARG=$WORKDIR
+if [ -n "$CWD_ARG" ]; then
+  [ -d "$CWD_ARG" ] || die "--cwd: no such directory: $CWD_ARG"
+  CWD_ARG=$(cd "$CWD_ARG" && pwd -P) || exit 1
+fi
+[ -f "$IMAGE" ] || die "image not found: $IMAGE"
+
+STAMP=$(date +%Y%m%d-%H%M%S)
+# Run directories land in the CURRENT directory, not in the clone. The harness is a
+# mechanism, not a data store: collecting runs next to whatever you are actually working
+# on keeps the two separate, and keeps `git status` of the clone clean. Run from inside
+# the clone and you get the old behaviour, sandbox_files/ being .gitignored.
+#
+# Either location is safe. lib/sandbox.sh masks the harness directory, and binds $OUT back
+# only when $OUT is underneath it -- so a run directory in the clone is restored, and one
+# outside is never masked in the first place. The workspace is bound explicitly in both
+# cases, so a cwd outside the mounted site directories still works.
+OUT=${A_OUT:+$(abs "$A_OUT" "$PWD")}
+OUT=${OUT:-$PWD/sandbox_files/${NAME:-run}-$STAMP}
+WORK=${WORK:-$OUT/work}
+mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" || exit 1
+# Mask source: mode 755 and OUTSIDE the harness tree -- see lib/sandbox.sh for why.
+EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || exit 1
+
+# Run directories hold earlier transcripts and argv.txt. If they sit inside the project the
+# agent can read, the second run can read the first. Mask them when so.
+if [ -n "$WORKDIR" ]; then
+  if [ -n "$A_OUT" ]; then _od=$OUT; else _od=$PWD/sandbox_files; fi
+  _od=$(cd "$_od" && pwd -P)
+  case "$_od/" in
+    "$WORKDIR"/*) export SANDBOX_BLIND_EXTRA="${SANDBOX_BLIND_EXTRA:+$SANDBOX_BLIND_EXTRA
+}$_od"
+                  GATE_NOTES+=( "masked     $_od  (earlier runs live inside the workdir)" ) ;;
+  esac
+fi
+
+# The private home starts EMPTY and stays that way: none of the user's local settings are
+# carried in, so a run is not contaminated by them. (For Claude Code that means the first-run
+# theme picker and folder-trust prompt on each run; the token handles the login.)
+
+# GATE FIRST. A run against a broken sandbox is worse than no run: it can write to
+# production, or read the answer while the report calls it blinded. Process cap applied
+# before it, so the gate (a child) and the sandbox are both bound by it.
+apply_sandbox_limits
+# The gate gets the RESOLVED settings, not the raw flags: the config has been sourced once,
+# here, and the environment it produced is inherited. Passing the original flags would
+# source it a second time and could disagree with what is about to run.
+FWD=( --image "$IMAGE" )
+for _m in "${GATE_MASKS[@]:-}";      do [ -n "$_m" ] && FWD+=( --mask "$_m" ); done
+for _m in "${SANDBOX_SETENV[@]:-}";  do [ -n "$_m" ] && FWD+=( --setenv "$_m" ); done
+for _m in "${GATE_PROBES[@]:-}";     do [ -n "$_m" ] && FWD+=( --probe "$_m" ); done
+for _m in "${GATE_PROBE_ENV[@]:-}";  do [ -n "$_m" ] && FWD+=( --probe-env "$_m" ); done
+for _m in "${GATE_NOTES[@]:-}";      do [ -n "$_m" ] && FWD+=( --note "$_m" ); done
+if ! _SBX_PARENT=$$ "$HERE/scc-sandbox" verify "${FWD[@]}" >"$OUT/verify.log" 2>&1; then
+  echo "REFUSING TO RUN — sandbox verification failed. See $OUT/verify.log" >&2
+  tail -n 20 "$OUT/verify.log" >&2
+  exit 1
+fi
+echo "sandbox verified (see $OUT/verify.log)"
+
+SANDBOX_START_DIR=$CWD_ARG
+build_sandbox_args "$IMAGE" "$WORK" "$OUT" "$EMPTY" "${GATE_MASKS[@]:-}"
+
+# A requested mask whose source does not exist is skipped, so a typo would otherwise leave
+# an answer surface readable with nothing said. Not fatal -- an absent path is legitimate on
+# a host that lacks it -- but never silent.
+if [ "${#SANDBOX_MASK_SKIPPED[@]}" -gt 0 ]; then
+  printf 'WARNING: requested mask not applied (path does not exist): %s\n' \
+         "${SANDBOX_MASK_SKIPPED[@]}" >&2
+fi
+
+# The batch escape hatch is loud on purpose: it is the only setting here that lets the
+# agent reach outside the sandbox, and a run made with it set is not a blinded run.
+if [ "$SANDBOX_BATCH_BLOCKED" = 0 ]; then
+  echo "WARNING: ALLOW_QSUB is set — batch submission is REACHABLE." >&2
+  echo "         A submitted job runs on the host as ${USER:-$(id -un)}, outside every" >&2
+  echo "         mask: it can write /share and read anything that was masked." >&2
+fi
+
+{
+  echo "image=$IMAGE"
+  # Workload fields first: what the run was ABOUT, in the workload's own words.
+  for _m in "${METAS[@]:-}"; do [ -n "$_m" ] && echo "$_m"; done
+  echo "host=$(hostname)"; echo "nslots=${NSLOTS:-unset}"
+  echo "cwd=$PWD"
+  # Paths and names only. Never the contents -- one of these is usually a credential.
+  echo "pass_env=${SANDBOX_PASS_ENV_SET[*]:-none}"
+  echo "pass_env_missing=${SANDBOX_PASS_ENV_MISSING[*]:-none}"
+  echo "host_tmpdir=$([ -n "${SANDBOX_HOST_TMPDIR:-}" ] && echo "$TMPDIR" || echo none)"
+  echo "nproc_limit=${SANDBOX_NPROC_LIMIT:-off}"
+  # Masks applied, and requested-but-absent. The second line is the one that matters when
+  # a report is doubted: it says which answer surface was NOT hidden.
+  echo "masked=${SANDBOX_MASKED[*]:-none}"
+  echo "mask_skipped=${SANDBOX_MASK_SKIPPED[*]:-none}"
+  # 0 means a submitted job could run on the host, outside every mask. A report from
+  # such a run cannot claim the agent was confined or blinded.
+  echo "batch_blocked=$SANDBOX_BATCH_BLOCKED"
+  echo "started=$(date -Is)"
+  echo "mode=$([ "$SHELL_MODE" = 1 ] && echo interactive || echo scripted)"
+  echo "agent_cmd=${RUN_CMD:-<interactive shell>}"
+  echo "start_dir=${CWD_ARG:-<default>}"
+} > "$OUT/run.meta"
+
+# The exact argv, recorded. Bind ORDER is the blinding guarantee, so a run whose report is
+# ever doubted can be checked against what actually ran.
+printf '%q ' "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" > "$OUT/argv.txt"; echo >> "$OUT/argv.txt"
+
+if [ "$SHELL_MODE" = 1 ]; then
+  # Interactive. Deliberately NOT redirected -- the whole point is a live terminal, so the
+  # agent can be driven by hand and the exercise steered as it goes.
+  {
+    echo
+    echo "  ── sandbox shell ──────────────────────────────────────────────────────────────"
+    _row() { printf '   %-19s %s\n' "$1" "$2"; }
+    _row "image" "$(basename "$IMAGE")"
+    for _n in "${GATE_NOTES[@]:-}"; do [ -n "$_n" ] && echo "   $_n"; done
+    _row "masked" "${#SANDBOX_MASKED[@]} path(s)"
+    if [ "$CWD_ARG" = "$WORK" ]; then
+      _row "CWD" "$WORK"            # one directory is both the start and the writable workspace
+    else                            # no --cwd: the shell starts in $HOME, so name the workspace
+      _row "workspace" "$WORK"
+      [ -n "$CWD_ARG" ] && _row "CWD" "$CWD_ARG"
+    fi
+    _row "Sandbox's HOME dir" "$OUT/homedir"
+    _row "qsub" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — qsub is allowed; jobs escape the sandbox")"
+    [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && _row "host TMPDIR" "$TMPDIR   (read-write)"
+    if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
+      _row "mounted" "read-only: ${SANDBOX_SITE_BOUND[*]}"
+    else
+      _row "mounted" "no site directories (add with --ro-dir or RO_DIRS)"
+    fi
+    echo
+    echo "   Writable besides the above: the private /tmp$([ -n "${SANDBOX_HOST_TMPDIR:-}" ] && echo " and the host's \$TMPDIR"). The image and mounted site directories are read-only."
+    echo "   Type 'exit' to leave."
+    echo "  ───────────────────────────────────────────────────────────────────────────────"
+    echo
+  }
+  if [ "$CMD_GIVEN" = 1 ]; then
+    env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -lc "$RUN_CMD"
+  else
+    env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" /bin/bash -l
+  fi
+  rc=$?
+else
+  echo "running in $(basename "$IMAGE") ..."
+  env "${SANDBOX_ENV[@]}" "${SANDBOX_ARGS[@]}" \
+      /bin/bash -lc "$RUN_CMD" > "$OUT/agent.stdout" 2> "$OUT/agent.stderr"
+  rc=$?
+fi
+
+echo "finished=$(date -Is)" >> "$OUT/run.meta"
+echo "exit_rc=$rc"          >> "$OUT/run.meta"
+
+rm -rf "$EMPTY" 2>/dev/null
+echo
+echo "== run complete (rc=$rc)"
+echo "   results: $OUT"
+[ "$SHELL_MODE" = 1 ] || echo "   stdout:  $OUT/agent.stdout"
+echo "   Sandbox's HOME dir: $OUT/homedir  (\$HOME inside the container)"
+exit $rc
