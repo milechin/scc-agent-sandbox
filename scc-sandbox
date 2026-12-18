@@ -401,7 +401,7 @@ if [ "$SHELL_MODE" = 1 ]; then
       _row "workspace" "$WORK"
       [ -n "$CWD_ARG" ] && _row "CWD" "$CWD_ARG"
     fi
-    _row "Sandbox's HOME dir" "$OUT/homedir"
+    _row "HOME" "$HOME   (private, empty; kept on the host in $OUT/homedir)"
     _row "qsub" "$([ "$SANDBOX_BATCH_BLOCKED" = 1 ] && echo "blocked (SGE_ROOT masked, spool unbound)" || echo "REACHABLE — qsub is allowed; jobs escape the sandbox")"
     [ -n "${SANDBOX_HOST_TMPDIR:-}" ] && _row "host TMPDIR" "$TMPDIR   (read-write)"
     if [ "${#SANDBOX_SITE_BOUND[@]}" -gt 0 ]; then
@@ -436,5 +436,5 @@ echo
 echo "== run complete (rc=$rc)"
 echo "   results: $OUT"
 [ "$SHELL_MODE" = 1 ] || echo "   stdout:  $OUT/agent.stdout"
-echo "   Sandbox's HOME dir: $OUT/homedir  (\$HOME inside the container)"
+echo "   home:    $OUT/homedir  (\$HOME inside the container is $HOME)"
 exit $rc

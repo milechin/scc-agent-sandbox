@@ -79,7 +79,7 @@ banner names what you got:
    image               scc-centos7-2023-06-01.simg
    masked              0 path(s)
    CWD                 /path/to/project
-   Sandbox's HOME dir  .../sandbox_files/<project>-<stamp>/homedir
+   HOME                /home/you   (private, empty; kept on the host in .../sandbox_files/<project>-<stamp>/homedir)
    qsub                blocked (SGE_ROOT masked, spool unbound)
    mounted             no site directories (add with --ro-dir or RO_DIRS)
 ```
