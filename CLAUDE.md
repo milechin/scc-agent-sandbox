@@ -195,7 +195,10 @@ either without a new reason.
 mechanism, not a data store. The gate still verifies with `$OUT` under the harness
 directory on purpose — that is the nested layout where the run directory is restored
 inside the harness mask, strictly harder than the un-nested default and still live
-whenever anyone runs from the clone. Do not "align" it to `$PWD`.
+whenever anyone runs from the clone. Do not "align" it to `$PWD`. The one exception is a **shared install** whose clone the user cannot write (found when a colleague ran
+the command from `/projectnb/dvm-rcs/apps/`: `mkdir: cannot create directory .../.verify.NNN`): the gate then
+falls back to a private `mktemp -d` under `$TMPDIR`, which is exactly the un-nested layout such a user's real runs
+have. **The clone must never need to be writable to run**; the gate was the only thing that wrote there.
 
 The run directory holds `work/` (the writable workspace), `homedir/` (`$HOME`
 inside), `run.meta`, `argv.txt` (the exact argv, for auditing a disputed run),

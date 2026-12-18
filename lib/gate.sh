@@ -136,12 +136,22 @@ sandbox_verify() {
   # inside it, so the nested-mount-point behaviour that leaked into the target mask is
   # never exercised and the gate passes while real runs leak. Checking a configuration
   # nobody runs is how that got missed.
+  #
+  # A SHARED install (a clone the user cannot write) cannot hold that layout, and nobody can
+  # run from it either, so there the gate falls back to a private directory under $TMPDIR:
+  # exactly the un-nested layout such a user's real runs have.
   _G_ROOT=${SANDBOX_ROOT:-$SANDBOX_SELF_DIR/.verify.$$}
   local OUT="$_G_ROOT/out" WORK="$_G_ROOT/out/work"
   # WORK lives INSIDE OUT, exactly as a real run defaults it. As a sibling it sits under
   # the masked harness with only OUT restored, so the workspace comes back read-only --
   # which the gate correctly failed on when the layout was first aligned.
-  mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" "$OUT/probes" || return 1
+  if ! mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" "$OUT/probes" 2>/dev/null; then
+    [ -z "${SANDBOX_ROOT:-}" ] || return 1
+    rm -rf "$_G_ROOT" 2>/dev/null
+    _G_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/scc-sandbox-verify.XXXXXX") || return 1
+    OUT="$_G_ROOT/out"; WORK="$_G_ROOT/out/work"
+    mkdir -p "$WORK" "$OUT/workdir" "$OUT/homedir" "$OUT/probes" || return 1
+  fi
   _G_EMPTY=$(mktemp -d "${TMPDIR:-/tmp}/agent-sandbox-mask.XXXXXX") || return 1
   trap 'rm -rf "$_G_EMPTY" "$_G_ROOT"' EXIT
 

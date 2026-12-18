@@ -31,6 +31,8 @@ Needs a compute node (`$NSLOTS` set).
 Clone once and put the command on your `PATH`. Clone to a shared filesystem (your home or a
 project disk), not `/scratch` or `/tmp`: those are node-local, so a clone made on a login node
 is not there when your job lands on a compute node.
+The clone is never written to when you run, so a shared, read-only install (one copy for a whole
+group) works too.
 
 ```bash
 git clone git@github.com:milechin/scc-agent-sandbox.git ~/scc-agent-sandbox
