@@ -251,6 +251,8 @@ nothing to sit on and is skipped.
   (and `agents`), with `DIR` the full path of the workdir. Measured: writes there fail with
   `EROFS` and the skills still load. (An automatic mount under the private `$HOME` was built and
   removed: it only made Claude list each skill twice.)
+- **A plugin** (`claude --plugin-dir DIR`): bind `DIR` read-only and pass the flag after `--`; see
+  [Loading a plugin](docs/claude-code.md#loading-a-plugin---plugin-dir).
 - **A credential** goes in by name (an agent's `TOKEN_FILE`, or `--pass-env`); the value is never
   on a command line, in `ps`, `argv.txt` or `run.meta`. Keep the token in a mode-600 file.
 

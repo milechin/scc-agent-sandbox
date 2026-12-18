@@ -109,3 +109,34 @@ For another agent, copy `agents/TEMPLATE.sh`: the same settings, different value
 Scripted output lands in `$OUT/agent.stdout` / `agent.stderr`, with `run.meta` and
 `argv.txt` recording exactly what ran.
 
+## Loading a plugin (`--plugin-dir`)
+
+Claude Code loads a plugin with `--plugin-dir DIR`. Inside the sandbox that takes two things:
+the argument, and the plugin directory bound in read-only (the sandbox mounts no site
+directories, so `/projectnb/...` is absent until you bind it). Both already work with the
+generic flags. Example: the `install_agent` plugin and the wiki clone its references read:
+
+```bash
+P=/projectnb/dvm-rcs/projects/git/install_agent
+W=/projectnb/dvm-rcs/projects/git/software_installation.wiki
+scc-sandbox --config my.conf --workdir ~/myproj/code --agent claude \
+    --ro-bind $P:$P --ro-bind $W:$W -- --plugin-dir $P
+scc-sandbox ...same... -- --plugin-dir $P -p "/install-agent:scc-install-from-source …"   # scripted
+```
+
+To avoid retyping the binds, put them in your own config: `RO_BINDS=( "$P:$P" "$W:$W" )`
+(your config is sourced shell, so the variables work there too). `--plugin-dir` stays on the
+command line, or in `AGENT_ARGS` of your own copy of `agents/claude.sh`.
+
+Measured with Claude Code 2.1.348 and the CentOS 7 image: the plugin loads (1 skill and 1
+sub-agent from the read-only directory), and a write into it fails with `EROFS`. Things to know:
+
+- **Read-only is a feature:** the agent cannot edit its own skills or references.
+- **Plugin components are namespaced**, so the skill is `/install-agent:scc-install-from-source`
+  and the sub-agent `install-agent:scc-build`. A plain `claude` in the directory no longer finds them.
+- **Generate anything the plugin writes first, on the host.** `references/wiki-index.md` is
+  rebuilt by `scripts/wiki-sync.sh index`, which cannot write under a read-only bind; run it
+  before the sandboxed session.
+- **The plugin's `wiki-sync.sh info` fails on the CentOS 7 image:** it uses `git -C`, and that
+  image's git (1.8) has no `-C`. The wiki files themselves are readable. Use an image with a
+  newer git, or change the script.
